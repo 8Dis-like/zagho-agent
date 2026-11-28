@@ -1,0 +1,443 @@
+"""Feishu Sheets adapters for event logs and daily material grids.
+
+Each adapter writes only its owned cells, never a broad rectangular range.
+That avoids accidentally clearing formulas or personal columns in an existing
+sheet.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from datetime import date, datetime, tzinfo
+from itertools import zip_longest
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlparse
+from urllib.request import Request, urlopen
+
+from .adapters import SheetRow
+from .config import SheetConfig
+
+
+class FeishuAPIError(RuntimeError):
+    pass
+
+
+def column_number(column: str) -> int:
+    """Convert Excel-style column label to a one-indexed integer."""
+
+    result = 0
+    for char in column.upper().strip():
+        if not "A" <= char <= "Z":
+            raise ValueError("Invalid sheet column: %s" % column)
+        result = result * 26 + (ord(char) - ord("A") + 1)
+    if not result:
+        raise ValueError("Sheet column cannot be empty")
+    return result
+
+
+def column_label(number: int) -> str:
+    """Convert a one-indexed column number to an Excel-style label."""
+
+    if number < 1:
+        raise ValueError("Sheet column number must be positive")
+    letters = []
+    while number:
+        number, remainder = divmod(number - 1, 26)
+        letters.append(chr(ord("A") + remainder))
+    return "".join(reversed(letters))
+
+
+def _cell_text(value: Any) -> str:
+    if isinstance(value, dict):
+        return str(value.get("text", value.get("value", ""))).strip()
+    return str(value or "").strip()
+
+
+_DATE_RE = re.compile(r"(\d{4})\D+(\d{1,2})\D+(\d{1,2})")
+
+
+def _formula_string(value: str) -> str:
+    """Escape a string literal embedded in a Sheets formula."""
+
+    return value.replace('"', '""')
+
+
+def _http_url(value: str) -> Optional[str]:
+    """Return only ordinary web URLs, so a title cannot inject a formula."""
+
+    parsed = urlparse(value)
+    if parsed.scheme.lower() in {"http", "https"} and parsed.netloc:
+        return value
+    return None
+
+
+class FeishuSheetsWriter:
+    """Append sheet rows through Feishu's server-side Sheets API.
+
+    An app/user access token must have permission to edit the target document.
+    For a self-built app, share the sheet with the application or grant it the
+    matching document scope before enabling sync.
+    """
+
+    def __init__(
+        self,
+        sheet: SheetConfig,
+        *,
+        environ: Optional[Mapping[str, str]] = None,
+        now: Callable[[], float] = time.time,
+    ) -> None:
+        if sheet.provider != "feishu_sheets":
+            raise ValueError("Unsupported sheet provider: %s" % sheet.provider)
+        self.sheet = sheet
+        self.destination = "feishu_sheets:%s:%s" % (sheet.spreadsheet_token, sheet.sheet_id)
+        self._environ = environ if environ is not None else os.environ
+        self._now = now
+        self._cached_token: Optional[Tuple[str, float]] = None
+
+    def append(self, row: SheetRow) -> str:
+        event_id = row.values.get("event_id", "")
+        if not event_id:
+            raise ValueError("event_id is required for safe sheet syncing")
+
+        existing_row = self._find_existing_event(event_id)
+        if existing_row is not None:
+            return "%s!%s" % (self.sheet.sheet_id, existing_row)
+
+        target_row = self._next_free_row()
+        # Event ID goes last: an interrupted attempt will overwrite harmlessly
+        # on retry until every activity field has been written.
+        keys = [key for key in row.values if key != "event_id"] + ["event_id"]
+        for key in keys:
+            column = self.sheet.columns.get(key)
+            if not column:
+                continue
+            self._put_cell(column, target_row, row.values[key])
+        # Cell styling intentionally stays out of this first writer.  Existing
+        # conditional-format rules can use the Category column and preserve the
+        # user's colors; precise direct styling is added after sheet inspection.
+        return "%s!%s" % (self.sheet.sheet_id, target_row)
+
+    def _find_existing_event(self, event_id: str) -> Optional[int]:
+        event_column = self.sheet.columns["event_id"]
+        values = self._get_column(event_column)
+        for offset, value in enumerate(values):
+            if _cell_text(value) == event_id:
+                return self.sheet.first_data_row + offset
+        return None
+
+    def _next_free_row(self) -> int:
+        # The title column is a safe anchor for historical rows which predate
+        # this agent and therefore do not yet have event IDs.
+        title_values = self._get_column(self.sheet.columns["title"])
+        event_values = self._get_column(self.sheet.columns["event_id"])
+        occupied = [
+            index
+            for index, values in enumerate(zip_longest(title_values, event_values, fillvalue=""))
+            if any(_cell_text(value) for value in values)
+        ]
+        return self.sheet.first_data_row + (max(occupied) + 1 if occupied else 0)
+
+    def _get_column(self, column: str) -> List[Any]:
+        range_ref = "%s!%s%s:%s" % (
+            self.sheet.sheet_id,
+            column,
+            self.sheet.first_data_row,
+            column,
+        )
+        encoded_range = quote(range_ref, safe="!")
+        payload = self._request("GET", "/sheets/v2/spreadsheets/%s/values/%s" % (self.sheet.spreadsheet_token, encoded_range))
+        value_range = payload.get("valueRange", payload.get("value_range", {}))
+        values = value_range.get("values", [])
+        return [item[0] if isinstance(item, list) and item else "" for item in values]
+
+    def _put_cell(self, column: str, row_number: int, value: str) -> None:
+        range_ref = "%s!%s%s:%s%s" % (self.sheet.sheet_id, column, row_number, column, row_number)
+        self._request(
+            "PUT",
+            "/sheets/v2/spreadsheets/%s/values" % self.sheet.spreadsheet_token,
+            {"valueRange": {"range": range_ref, "values": [[value]]}},
+        )
+
+    def _token(self) -> str:
+        direct_token = self._environ.get(self.sheet.access_token_env)
+        if direct_token:
+            return direct_token
+        if self._cached_token and self._cached_token[1] > self._now():
+            return self._cached_token[0]
+        app_id = self._environ.get(self.sheet.app_id_env)
+        app_secret = self._environ.get(self.sheet.app_secret_env)
+        if not app_id or not app_secret:
+            raise FeishuAPIError(
+                "Set %s, or both %s and %s, before syncing Feishu."
+                % (self.sheet.access_token_env, self.sheet.app_id_env, self.sheet.app_secret_env)
+            )
+        result = self._request(
+            "POST",
+            "/auth/v3/tenant_access_token/internal",
+            {"app_id": app_id, "app_secret": app_secret},
+            include_auth=False,
+        )
+        token = result.get("tenant_access_token")
+        if not token:
+            raise FeishuAPIError("Feishu did not return tenant_access_token")
+        self._cached_token = (str(token), self._now() + max(int(result.get("expire", 7200)) - 60, 60))
+        return str(token)
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        payload: Optional[Mapping[str, Any]] = None,
+        *,
+        include_auth: bool = True,
+    ) -> Dict[str, Any]:
+        url = self.sheet.api_base_url.rstrip("/") + path
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+        headers = {"Content-Type": "application/json; charset=utf-8"}
+        if include_auth:
+            headers["Authorization"] = "Bearer " + self._token()
+        request = Request(url, data=body, method=method, headers=headers)
+        try:
+            with urlopen(request, timeout=15) as response:
+                response_body = response.read().decode("utf-8")
+        except HTTPError as error:
+            details = error.read().decode("utf-8", errors="replace")
+            raise FeishuAPIError("Feishu HTTP %s: %s" % (error.code, details)) from error
+        except URLError as error:
+            raise FeishuAPIError("Could not reach Feishu: %s" % error.reason) from error
+
+        try:
+            decoded = json.loads(response_body)
+        except json.JSONDecodeError as error:
+            raise FeishuAPIError("Feishu returned invalid JSON") from error
+        if decoded.get("code", 0) != 0:
+            raise FeishuAPIError("Feishu error %s: %s" % (decoded.get("code"), decoded.get("msg", "")))
+        return decoded.get("data", {})
+
+
+class FeishuDailyGridWriter(FeishuSheetsWriter):
+    """Write one material into a pre-existing day-per-row journal.
+
+    The LPRM-style layout deliberately remains under the user's control:
+    the date lives in column A, a count formula and its conditional formatting
+    live in B, and C:T are material slots.  This writer reads the existing day
+    row and writes exactly one vacant material cell.  It never replaces the
+    date, count formula, or any cell formatting.
+    """
+
+    def __init__(
+        self,
+        sheet: SheetConfig,
+        *,
+        timezone: Optional[tzinfo] = None,
+        environ: Optional[Mapping[str, str]] = None,
+        now: Callable[[], float] = time.time,
+    ) -> None:
+        if sheet.layout != "daily_grid":
+            raise ValueError("FeishuDailyGridWriter requires sheet.layout=daily_grid")
+        super().__init__(sheet, environ=environ, now=now)
+        if column_number(sheet.material_start_column) > column_number(sheet.material_end_column):
+            raise ValueError("daily_grid.material_start_column must be before material_end_column")
+        self.destination = "feishu_daily_grid:%s" % sheet.spreadsheet_token
+        self._timezone = timezone
+
+    def append(self, row: SheetRow) -> str:
+        if not row.values.get("event_id"):
+            raise ValueError("event_id is required for safe sheet syncing")
+        activity_day = self._activity_day(row)
+        sheet_id = self._sheet_for_day(activity_day)
+        matrix, first_column = self._get_daily_grid(sheet_id)
+        target_row = self._find_day_row(matrix, first_column, activity_day, sheet_id)
+        display = self._display_text(row)
+        target_column, already_present = self._material_slot(
+            matrix,
+            first_column,
+            target_row,
+            display,
+            sheet_id,
+        )
+        if target_column is None:
+            raise FeishuAPIError(
+                "No empty material slot in %s!%s%s:%s%s for %s"
+                % (
+                    sheet_id,
+                    self.sheet.material_start_column,
+                    target_row,
+                    self.sheet.material_end_column,
+                    target_row,
+                    activity_day.isoformat(),
+                )
+            )
+        if already_present:
+            return "%s!%s%s" % (sheet_id, target_column, target_row)
+        self._put_value(sheet_id, target_column, target_row, self._display_value(row, display))
+        return "%s!%s%s" % (sheet_id, target_column, target_row)
+
+    def preview(self, row: SheetRow) -> Dict[str, Any]:
+        """Describe an offline sync without guessing which slot is empty."""
+
+        activity_day = self._activity_day(row)
+        sheet_id = self._sheet_for_day(activity_day)
+        return {
+            "layout": "daily_grid",
+            "sheet_id": sheet_id,
+            "date": activity_day.isoformat(),
+            "target": "first empty cell in %s:%s" % (
+                self.sheet.material_start_column,
+                self.sheet.material_end_column,
+            ),
+            "text": self._display_text(row),
+            "has_hyperlink": bool(_http_url(str(row.values.get("url", "")))),
+        }
+
+    def _activity_day(self, row: SheetRow) -> date:
+        raw = str(row.values.get("occurred_at", ""))
+        try:
+            occurred_at = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError as error:
+            raise ValueError("Sheet row has an invalid occurred_at timestamp") from error
+        if occurred_at.tzinfo is not None and self._timezone is not None:
+            occurred_at = occurred_at.astimezone(self._timezone)
+        return occurred_at.date()
+
+    def _sheet_for_day(self, activity_day: date) -> str:
+        month_key = activity_day.strftime("%Y-%m")
+        if self.sheet.monthly_sheet_ids:
+            try:
+                return self.sheet.monthly_sheet_ids[month_key]
+            except KeyError as error:
+                raise FeishuAPIError(
+                    "No daily-grid sheet ID is configured for %s; add it to sheet.daily_grid.monthly_sheet_ids."
+                    % month_key
+                ) from error
+        return self.sheet.sheet_id
+
+    def _get_daily_grid(self, sheet_id: str) -> Tuple[List[List[Any]], int]:
+        first_column = min(
+            column_number(self.sheet.date_column),
+            column_number(self.sheet.material_start_column),
+            column_number(self.sheet.material_end_column),
+        )
+        last_column = max(
+            column_number(self.sheet.date_column),
+            column_number(self.sheet.material_start_column),
+            column_number(self.sheet.material_end_column),
+        )
+        range_ref = "%s%s:%s%s" % (
+            column_label(first_column),
+            self.sheet.first_data_row,
+            column_label(last_column),
+            self.sheet.last_data_row,
+        )
+        return self._get_range(sheet_id, range_ref), first_column
+
+    def _get_range(self, sheet_id: str, range_ref: str) -> List[List[Any]]:
+        encoded_range = quote("%s!%s" % (sheet_id, range_ref), safe="!")
+        payload = self._request(
+            "GET",
+            "/sheets/v2/spreadsheets/%s/values/%s" % (self.sheet.spreadsheet_token, encoded_range),
+        )
+        value_range = payload.get("valueRange", payload.get("value_range", {}))
+        raw_values = value_range.get("values", [])
+        if not isinstance(raw_values, list):
+            raise FeishuAPIError("Feishu returned an invalid sheet value range")
+        return [list(value) if isinstance(value, list) else [] for value in raw_values]
+
+    def _find_day_row(
+        self,
+        matrix: List[List[Any]],
+        first_column: int,
+        activity_day: date,
+        sheet_id: str,
+    ) -> int:
+        date_index = column_number(self.sheet.date_column) - first_column
+        for offset, values in enumerate(matrix):
+            if date_index >= len(values):
+                continue
+            candidate = _DATE_RE.search(_cell_text(values[date_index]))
+            if not candidate:
+                continue
+            try:
+                value_day = date(*(int(part) for part in candidate.groups()))
+            except ValueError:
+                continue
+            if value_day == activity_day:
+                return self.sheet.first_data_row + offset
+        raise FeishuAPIError(
+            "Could not find the date %s in %s%s:%s%s. The writer made no changes."
+            % (
+                activity_day.isoformat(),
+                sheet_id,
+                self.sheet.date_column,
+                self.sheet.date_column,
+                self.sheet.last_data_row,
+            )
+        )
+
+    def _material_slot(
+        self,
+        matrix: List[List[Any]],
+        first_column: int,
+        target_row: int,
+        display: str,
+        sheet_id: str,
+    ) -> Tuple[Optional[str], bool]:
+        row_index = target_row - self.sheet.first_data_row
+        values = matrix[row_index] if row_index < len(matrix) else []
+        start = column_number(self.sheet.material_start_column)
+        end = column_number(self.sheet.material_end_column)
+        first_empty: Optional[str] = None
+        for number in range(start, end + 1):
+            column = column_label(number)
+            index = number - first_column
+            existing = _cell_text(values[index]) if index < len(values) else ""
+            # This modest content check makes a retry after a remote success
+            # less likely to duplicate an entry before SQLite records it.
+            if existing == display:
+                return column, True
+            if not existing and first_empty is None:
+                first_empty = column
+        return first_empty, False
+
+    def _display_text(self, row: SheetRow) -> str:
+        title = str(row.values.get("title", "")).strip()
+        if not title:
+            raise ValueError("title is required for daily-grid syncing")
+        if not self.sheet.include_duration:
+            return title
+        duration = str(row.values.get("duration_minutes", "")).strip()
+        return "%s · %sm" % (title, duration) if duration else title
+
+    def _display_value(self, row: SheetRow, display: str) -> Any:
+        url = _http_url(str(row.values.get("url", "")).strip())
+        if not url:
+            return display
+        return {
+            "type": "formula",
+            "text": '=HYPERLINK("%s","%s")' % (_formula_string(url), _formula_string(display)),
+        }
+
+    def _put_value(self, sheet_id: str, column: str, row_number: int, value: Any) -> None:
+        range_ref = "%s!%s%s:%s%s" % (sheet_id, column, row_number, column, row_number)
+        self._request(
+            "PUT",
+            "/sheets/v2/spreadsheets/%s/values" % self.sheet.spreadsheet_token,
+            {"valueRange": {"range": range_ref, "values": [[value]]}},
+        )
+
+
+class DryRunSheetWriter:
+    """A local writer for safely previewing what a sync would send."""
+
+    destination = "dry_run"
+
+    def __init__(self) -> None:
+        self.rows: List[SheetRow] = []
+
+    def append(self, row: SheetRow) -> str:
+        self.rows.append(row)
+        return "dry-run:%s" % row.values["event_id"]

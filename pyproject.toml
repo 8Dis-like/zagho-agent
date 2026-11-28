@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=65"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "habit-agent"
+version = "0.1.0"
+description = "A privacy-conscious, extensible personal habits agent."
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "MIT"}
+authors = [{name = "You"}]
+dependencies = []
+
+[project.scripts]
+habit-agent = "habit_agent.cli:main"
+
+[tool.setuptools]
+packages = ["habit_agent"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

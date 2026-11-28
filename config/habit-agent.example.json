@@ -1,0 +1,56 @@
+{
+  "database_path": ".data/habit-agent.sqlite3",
+  "timezone": "Asia/Shanghai",
+  "defaults": {
+    "device": "MacBook",
+    "category": "reading"
+  },
+  "categories": {
+    "reading": {
+      "display_name": "Reading",
+      "color": "#4F8EF7",
+      "keywords": ["article", "essay", "book", "paper", "read"]
+    },
+    "watching": {
+      "display_name": "Watching",
+      "color": "#A855F7",
+      "keywords": ["youtube", "video", "movie", "watch"]
+    },
+    "listening": {
+      "display_name": "Listening",
+      "color": "#F59E0B",
+      "keywords": ["podcast", "audio", "listen"]
+    }
+  },
+  "sheet": {
+    "enabled": false,
+    "provider": "feishu_sheets",
+    "layout": "daily_grid",
+    "api_base_url": "https://open.feishu.cn/open-apis",
+    "access_token_env": "FEISHU_ACCESS_TOKEN",
+    "app_id_env": "FEISHU_APP_ID",
+    "app_secret_env": "FEISHU_APP_SECRET",
+    "spreadsheet_token": "YOUR_FEISHU_SPREADSHEET_TOKEN",
+    "sheet_id": "YOUR_DEFAULT_SHEET_ID",
+    "daily_grid": {
+      "monthly_sheet_ids": {
+        "2026-11": "YOUR_NOVEMBER_SHEET_ID"
+      },
+      "date_column": "A",
+      "count_column": "B",
+      "material_start_column": "C",
+      "material_end_column": "T",
+      "first_data_row": 1,
+      "last_data_row": 31,
+      "include_duration": false
+    }
+  },
+  "notifications": {
+    "enabled": false,
+    "feishu_webhook_url_env": "FEISHU_BOT_WEBHOOK_URL",
+    "feishu_webhook_secret_env": "FEISHU_BOT_WEBHOOK_SECRET"
+  },
+  "inbox": {
+    "shared_secret_env": "HABIT_AGENT_INBOX_SECRET"
+  }
+}

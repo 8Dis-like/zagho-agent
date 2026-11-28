@@ -1,0 +1,198 @@
+# LPRM Habit Agent
+
+A local-first personal agent for the things you read, watch, and listen to. It keeps a durable private record of time spent, then optionally mirrors each item into the Feishu journal you already use—without redesigning that journal around the software.
+
+The first version is deliberately small: explicit capture on your devices, a local SQLite ledger, a respectful Feishu sync, and concise mobile-friendly updates. Its seams are designed for future device collectors, Feishu chat, and AI assistance.
+
+```text
+MacBook / iPad / iPhone / Shortcuts / chat
+                    │
+                    ▼
+              intake adapters
+                    │
+                    ▼
+       local SQLite activity ledger
+             │                 │
+             ▼                 ▼
+    LPRM Feishu journal   daily mobile digest
+```
+
+## The Feishu journal it respects
+
+This project follows the observed structure of the **LPRM 2026** Feishu Sheet rather than inventing a separate event log:
+
+| Range | Meaning | What the agent does |
+| --- | --- | --- |
+| `A` | Calendar date—one row per day | Finds the matching local-date row. |
+| `B` | Daily material count | Leaves it alone. The existing formula is `=COUNTA($C1:$T1)` (with the row number adjusted for each day). |
+| `C:T` | Up to 18 reading/watching/listening material slots for that day | Writes one new item to the first empty slot, preserving a hyperlink when a URL is available. |
+
+The agent does not overwrite column `A`, column `B`, count formulas, or conditional formatting. Individual minutes, device, category, URL, and stable event ID remain in the local SQLite ledger; the Feishu grid stays the pleasant, lightweight daily journal you can scan at a glance.
+
+### About the colours
+
+The coloured cells belong to the **daily count in column B**, not to a material category. In the November view we observed green counts of 5, 7, and 8; amber counts of 10 and 12; and red counts of 15 and 16. That strongly suggests green / amber / red count bands, but the exact conditional-format thresholds have not been treated as a contract. The agent preserves those rules instead of trying to recreate or recolour them.
+
+## What works in the first release
+
+- Fast text capture such as `25m The future of agents https://example.com #reading on iPad`.
+- Structured capture when you want precise title, URL, minutes, category, device, notes, or source event ID.
+- A local SQLite ledger with delivery receipts, so normal retries do not duplicate an activity.
+- Daily time-spent summaries by category and device.
+- A daily-grid Feishu writer that targets `C:T` and preserves the existing date/count formula layout.
+- An authenticated HTTP inbox for Shortcuts, a Mac automation, or a future Feishu chat adapter.
+- A Feishu custom-bot webhook path for elegant outbound daily updates.
+- Tests, Docker scaffolding, and CI to keep the small core dependable as the system grows.
+
+## Start locally
+
+The runtime has no package dependencies beyond Python 3.9+.
+
+```bash
+python3 -m habit_agent init
+python3 -m habit_agent log "25m The future of agents https://example.com #reading on MacBook"
+python3 -m habit_agent log "1h YouTube lecture https://youtube.com/watch?v=example #watching on iPad"
+python3 -m habit_agent digest
+python3 -m habit_agent sync --dry-run
+```
+
+`init` creates `config/habit-agent.json`, which is ignored by Git. Start from the committed [example configuration](config/habit-agent.example.json), then keep your real document identifiers and credentials only in that local copy or in your deployment secret store.
+
+For a structured entry:
+
+```bash
+python3 -m habit_agent log --minutes 40 --title "Paper: Reliable Agents" \
+  --url "https://example.com/paper" --category reading --device MacBook
+```
+
+Run the checks with:
+
+```bash
+make test
+```
+
+## Configure the LPRM daily grid
+
+The live configuration uses `sheet.layout: "daily_grid"`. Never commit a real Feishu document token, tab ID, access token, webhook URL, or inbox secret. Use clear placeholders in committed examples and store actual values in the ignored local config or deployment secrets.
+
+The important layout section looks like this:
+
+```json
+{
+  "sheet": {
+    "enabled": false,
+    "layout": "daily_grid",
+    "spreadsheet_token": "REPLACE_WITH_YOUR_SPREADSHEET_TOKEN",
+    "sheet_id": "REPLACE_WITH_A_DEFAULT_TAB_ID",
+    "daily_grid": {
+      "monthly_sheet_ids": {
+        "2026-11": "REPLACE_WITH_NOVEMBER_TAB_ID"
+      },
+      "date_column": "A",
+      "count_column": "B",
+      "material_start_column": "C",
+      "material_end_column": "T",
+      "first_data_row": 1,
+      "last_data_row": 31,
+      "include_duration": false
+    }
+  }
+}
+```
+
+Use `monthly_sheet_ids` whenever months live on different Feishu tabs. That makes routing deliberate: an activity dated 2026-11-18 goes to the November tab, rather than whichever tab happens to be open. Add the next month's tab ID before enabling sync for that month.
+
+`include_duration` controls only the Feishu label. With the default `false`, a cell remains a clean title or title hyperlink, matching the existing journal. Set it to `true` if you prefer a label such as `Reliable Agents · 40m`. Either way, the individual duration is retained locally for summaries and future analysis.
+
+For a live sync:
+
+1. Create a Feishu app or obtain an access token that is allowed to edit the Sheet.
+2. Grant the app the required Feishu Sheet/cloud-document permissions and share the document with it where necessary.
+3. Set `FEISHU_ACCESS_TOKEN`, or set both `FEISHU_APP_ID` and `FEISHU_APP_SECRET`, outside Git.
+4. Set `sheet.enabled` to `true` only after checking `python3 -m habit_agent sync --dry-run`.
+5. Run `python3 -m habit_agent sync`.
+
+The local ledger is the source of truth for delivery state. A remote write can still be ambiguous if a network connection dies exactly after Feishu accepts it; use dry runs first and avoid manually moving a just-synced material cell while diagnosing a retry.
+
+## Capture and mobile updates
+
+The quick-message grammar is designed to be natural enough for a phone:
+
+```text
+25m an article https://example.com #reading on iPhone
+45m a lecture #watching on iPad
+```
+
+To receive captures from iOS Shortcuts, macOS automation, or a future bot, start the authenticated inbox:
+
+```bash
+export HABIT_AGENT_INBOX_SECRET='choose-a-long-random-secret'
+python3 -m habit_agent serve
+```
+
+Send `POST /v1/log` with the `X-Habit-Agent-Token` header and either a message:
+
+```json
+{"message":"25m an article https://example.com #reading on iPhone"}
+```
+
+or structured JSON:
+
+```json
+{"title":"An article","duration_minutes":25,"category":"reading","device":"iPhone"}
+```
+
+Keep that endpoint private. If it leaves your home network, put it behind HTTPS and an authenticated tunnel or reverse proxy.
+
+For a daily recap in Feishu, configure a personal-group custom bot and set `FEISHU_BOT_WEBHOOK_URL`, then run:
+
+```bash
+python3 -m habit_agent digest --send
+```
+
+Schedule that command with launchd, cron, or your deployment platform. A custom webhook bot can push a recap to its group, but it cannot receive a message from you. Two-way Feishu chat capture requires a Feishu application bot with a receive-message event subscription.
+
+## Device boundaries and the roadmap
+
+“Any device signed into my Feishu account” is a good product goal, but a Feishu login does not expose device-wide browser history, screen time, or app activity to an app. The agent therefore begins with transparent, opted-in capture and uses the device label you supply (`MacBook`, `iPad`, or `iPhone`).
+
+The sensible progression is:
+
+1. **Now:** CLI, Shortcuts, share-sheet, and chat-style captures with per-item duration.
+2. **MacBook:** an opt-in local collector that sends only the browser/app sessions you choose. It must run locally; a cloud host cannot observe your Mac.
+3. **iPhone and iPad:** Shortcuts/share-sheet capture first, then a companion app only if you want authorised device-usage summaries.
+4. **Feishu chat:** an application-bot adapter that turns messages such as `log 30m …` into the same activity objects.
+5. **AI assistance:** smarter classification, extraction, reflection, and nudges without changing the ledger or daily-grid contract.
+
+## Deploy thoughtfully
+
+The included `Dockerfile` starts the authenticated inbox on port 8787. A GitHub repository alone does not run a persistent agent: choose a host that supports a durable volume, scheduled commands, environment secrets, and HTTPS.
+
+For a local or single-host deployment, persist the whole configuration directory so the SQLite ledger survives container restarts:
+
+```bash
+docker build -t habit-agent .
+docker run --rm -p 8787:8787 \
+  -v "$PWD/config:/app/config" \
+  -e HABIT_AGENT_INBOX_SECRET \
+  -e FEISHU_APP_ID -e FEISHU_APP_SECRET \
+  habit-agent
+```
+
+Use your host's secret manager for credentials and a durable disk or volume for `config/.data`. Do not expose the inbox without authentication, and do not expect a cloud deployment to collect passive activity from personal devices—it can accept explicit captures, run scheduled digests, and synchronize the Feishu journal.
+
+## Project map
+
+- [habit_agent/domain.py](habit_agent/domain.py) — stable activity and summary data model.
+- [habit_agent/store.py](habit_agent/store.py) — local SQLite ledger, cursors, and delivery receipts.
+- [habit_agent/feishu.py](habit_agent/feishu.py) — Feishu Sheet integration and daily-grid writer.
+- [habit_agent/web.py](habit_agent/web.py) — authenticated intake endpoint.
+- [habit_agent/service.py](habit_agent/service.py) — orchestration shared by every adapter.
+- [config/habit-agent.example.json](config/habit-agent.example.json) — safe configuration shape and category defaults.
+
+## References
+
+- [Feishu Sheet/document token guidance](https://open.feishu.cn/document/ukTMukTMukTM/uUDN04SN0QjL1QDN/docs-faq)
+- [Feishu custom bot guide](https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot?lang=en-US)
+- [Feishu bot overview](https://open.feishu.cn/document/client-docs/bot-v3/bot-overview)
+- [Apple developer programme terms for Family Controls](https://developer.apple.com/support/downloads/terms/apple-developer-program/Apple-Developer-Program-License-Agreement-English.pdf)
