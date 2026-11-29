@@ -180,15 +180,12 @@ class FeishuSheetsWriter:
         # new name; it is deliberately not persisted and is refreshed from the
         # app credentials as needed.  A direct FEISHU_ACCESS_TOKEN remains
         # useful for short-lived manual troubleshooting.
-        result = self._request(
-            "POST",
-            "https://accounts.feishu.cn/oauth/v3/token",
+        result = self._oauth_request(
             {
                 "grant_type": "client_credentials",
                 "client_id": app_id,
                 "client_secret": app_secret,
-            },
-            include_auth=False,
+            }
         )
         # Keep the legacy response name as a small compatibility affordance
         # for a self-hosted mock or an older Feishu environment.  The current
@@ -200,6 +197,39 @@ class FeishuSheetsWriter:
         self._cached_token = (str(token), self._now() + max(expires_in - 60, 60))
         return str(token)
 
+    def _oauth_request(self, payload: Mapping[str, Any]) -> Dict[str, Any]:
+        """Get an app token from Feishu's OAuth endpoint.
+
+        This endpoint deliberately has a different response envelope from the
+        regular OpenAPI endpoints: ``access_token`` and ``expires_in`` live at
+        the top level rather than inside ``data``.  Keep it separate so sheet
+        calls can retain their ordinary ``{code, msg, data}`` handling.
+        """
+
+        request = Request(
+            "https://accounts.feishu.cn/oauth/v3/token",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            method="POST",
+            headers={"Content-Type": "application/json; charset=utf-8"},
+        )
+        try:
+            with urlopen(request, timeout=15) as response:
+                response_body = response.read().decode("utf-8")
+        except HTTPError as error:
+            details = error.read().decode("utf-8", errors="replace")
+            raise FeishuAPIError("Feishu OAuth HTTP %s: %s" % (error.code, details)) from error
+        except URLError as error:
+            raise FeishuAPIError("Could not reach Feishu OAuth: %s" % error.reason) from error
+
+        try:
+            decoded = json.loads(response_body)
+        except json.JSONDecodeError as error:
+            raise FeishuAPIError("Feishu OAuth returned invalid JSON") from error
+        if decoded.get("code", 0) != 0:
+            message = decoded.get("error_description", decoded.get("msg", ""))
+            raise FeishuAPIError("Feishu OAuth error %s: %s" % (decoded.get("code"), message))
+        return decoded
+
     def _request(
         self,
         method: str,
@@ -208,7 +238,7 @@ class FeishuSheetsWriter:
         *,
         include_auth: bool = True,
     ) -> Dict[str, Any]:
-        url = path if path.startswith(("https://", "http://")) else self.sheet.api_base_url.rstrip("/") + path
+        url = self.sheet.api_base_url.rstrip("/") + path
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
         headers = {"Content-Type": "application/json; charset=utf-8"}
         if include_auth:

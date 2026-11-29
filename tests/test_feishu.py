@@ -29,8 +29,8 @@ class TokenInspectableWriter(FeishuSheetsWriter):
         self.response = response
         self.requests = []
 
-    def _request(self, method, path, payload=None, *, include_auth=True):
-        self.requests.append((method, path, payload, include_auth))
+    def _oauth_request(self, payload):
+        self.requests.append(payload)
         return self.response
 
 
@@ -114,16 +114,11 @@ class FeishuWriterTests(TestCase):
         self.assertEqual(
             writer.requests,
             [
-                (
-                    "POST",
-                    "https://accounts.feishu.cn/oauth/v3/token",
-                    {
-                        "grant_type": "client_credentials",
-                        "client_id": "cli_example",
-                        "client_secret": "secret-example",
-                    },
-                    False,
-                )
+                {
+                    "grant_type": "client_credentials",
+                    "client_id": "cli_example",
+                    "client_secret": "secret-example",
+                }
             ],
         )
         self.assertEqual(writer._cached_token, ("jwt-token", 2740))
@@ -136,6 +131,14 @@ class FeishuWriterTests(TestCase):
 
         self.assertEqual(writer._token(), "legacy-token")
         self.assertEqual(writer._cached_token, ("legacy-token", 1060))
+
+    def test_direct_access_token_bypasses_app_credential_exchange(self):
+        writer = FeishuSheetsWriter(
+            self.config,
+            environ={"FEISHU_ACCESS_TOKEN": "manual-test-token"},
+        )
+
+        self.assertEqual(writer._token(), "manual-test-token")
 
 
 class FeishuDailyGridWriterTests(TestCase):
