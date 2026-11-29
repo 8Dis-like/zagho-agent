@@ -179,7 +179,18 @@ docker run --rm -p 8787:8787 \
   habit-agent
 ```
 
-Use your host's secret manager for credentials and a durable disk or volume for `config/.data`. Do not expose the inbox without authentication, and do not expect a cloud deployment to collect passive activity from personal devices—it can accept explicit captures, run scheduled digests, and synchronize the Feishu journal.
+The build context deliberately excludes `config/habit-agent.json` and `config/.data`, so the bind mount above is required; your private sheet routing and ledger never become image layers. Use your host's secret manager for credentials and a durable disk or volume for `config/.data`.
+
+The inbox records captures; it does not synchronize them by itself. Run exactly one non-overlapping scheduled sync worker, for example:
+
+```bash
+docker run --rm \
+  -v "$PWD/config:/app/config" \
+  -e FEISHU_APP_ID -e FEISHU_APP_SECRET \
+  habit-agent habit-agent sync
+```
+
+Schedule that command every few minutes after first verifying a deliberate one-item sync. Do not expose the inbox without authentication, and do not expect a cloud deployment to collect passive activity from personal devices—it can accept explicit captures, run scheduled digests, and synchronize the Feishu journal.
 
 ## Project map
 

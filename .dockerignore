@@ -1,6 +1,14 @@
 .git
 .data
 .env
+# Real LPRM configuration and its local SQLite ledger are supplied at runtime
+# through a bind mount or the host's secret/config manager. Never bake them
+# into a deployable image.
+config/habit-agent.json
+config/.data/
+config/*.sqlite3
+config/*.sqlite3-shm
+config/*.sqlite3-wal
 .venv
 __pycache__
 .pytest_cache
