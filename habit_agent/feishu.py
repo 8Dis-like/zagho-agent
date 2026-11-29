@@ -175,16 +175,29 @@ class FeishuSheetsWriter:
                 "Set %s, or both %s and %s, before syncing Feishu."
                 % (self.sheet.access_token_env, self.sheet.app_id_env, self.sheet.app_secret_env)
             )
+        # Feishu's current self-built-app flow is OAuth 2.0 client
+        # credentials.  ``access_token`` is the tenant access token under its
+        # new name; it is deliberately not persisted and is refreshed from the
+        # app credentials as needed.  A direct FEISHU_ACCESS_TOKEN remains
+        # useful for short-lived manual troubleshooting.
         result = self._request(
             "POST",
-            "/auth/v3/tenant_access_token/internal",
-            {"app_id": app_id, "app_secret": app_secret},
+            "https://accounts.feishu.cn/oauth/v3/token",
+            {
+                "grant_type": "client_credentials",
+                "client_id": app_id,
+                "client_secret": app_secret,
+            },
             include_auth=False,
         )
-        token = result.get("tenant_access_token")
+        # Keep the legacy response name as a small compatibility affordance
+        # for a self-hosted mock or an older Feishu environment.  The current
+        # public endpoint returns ``access_token``.
+        token = result.get("access_token") or result.get("tenant_access_token")
         if not token:
-            raise FeishuAPIError("Feishu did not return tenant_access_token")
-        self._cached_token = (str(token), self._now() + max(int(result.get("expire", 7200)) - 60, 60))
+            raise FeishuAPIError("Feishu did not return an access token")
+        expires_in = int(result.get("expires_in", result.get("expire", 7200)))
+        self._cached_token = (str(token), self._now() + max(expires_in - 60, 60))
         return str(token)
 
     def _request(
@@ -195,7 +208,7 @@ class FeishuSheetsWriter:
         *,
         include_auth: bool = True,
     ) -> Dict[str, Any]:
-        url = self.sheet.api_base_url.rstrip("/") + path
+        url = path if path.startswith(("https://", "http://")) else self.sheet.api_base_url.rstrip("/") + path
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
         headers = {"Content-Type": "application/json; charset=utf-8"}
         if include_auth:

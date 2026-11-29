@@ -106,9 +106,9 @@ Use `monthly_sheet_ids` whenever months live on different Feishu tabs. That make
 
 For a live sync:
 
-1. Create a Feishu app or obtain an access token that is allowed to edit the Sheet.
-2. Grant the app the required Feishu Sheet/cloud-document permissions and share the document with it where necessary.
-3. Set `FEISHU_ACCESS_TOKEN`, or set both `FEISHU_APP_ID` and `FEISHU_APP_SECRET`, outside Git.
+1. Create a Feishu **self-built app**. In its credentials page, copy the App ID and App Secret.
+2. In **Permissions & Scopes**, grant the app the spreadsheet/cloud-document edit permission required for the Sheets API, publish the app version, then share this specific LPRM spreadsheet with the app as an editor. The application identity is deliberately limited to the document you share.
+3. Set `FEISHU_APP_ID` and `FEISHU_APP_SECRET` outside Git. The agent exchanges those for Feishu's current OAuth client-credentials tenant token at runtime; it does not write a token to disk. `FEISHU_ACCESS_TOKEN` remains available for a short-lived manual test.
 4. Set `sheet.enabled` to `true` only after checking `python3 -m habit_agent sync --dry-run`.
 5. Run `python3 -m habit_agent sync`.
 

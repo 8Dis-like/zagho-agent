@@ -19,6 +19,21 @@ class InspectableWriter(FeishuSheetsWriter):
         self.writes.append((column, row_number, value))
 
 
+class TokenInspectableWriter(FeishuSheetsWriter):
+    def __init__(self, config, response):
+        super().__init__(
+            config,
+            environ={"FEISHU_APP_ID": "cli_example", "FEISHU_APP_SECRET": "secret-example"},
+            now=lambda: 1000,
+        )
+        self.response = response
+        self.requests = []
+
+    def _request(self, method, path, payload=None, *, include_auth=True):
+        self.requests.append((method, path, payload, include_auth))
+        return self.response
+
+
 class InspectableDailyGridWriter(FeishuDailyGridWriter):
     def __init__(self, config, matrix):
         super().__init__(config, environ={"FEISHU_ACCESS_TOKEN": "token"}, timezone=timezone.utc)
@@ -88,6 +103,39 @@ class FeishuWriterTests(TestCase):
         self.assertEqual(writer.append(self.row), "tab1!5")
         self.assertEqual(len(writer.writes), 8)
         self.assertEqual(writer.writes[-1], ("H", 5, "new-event"))
+
+    def test_current_oauth_client_credentials_token_is_cached(self):
+        writer = TokenInspectableWriter(
+            self.config,
+            {"access_token": "jwt-token", "expires_in": 1800},
+        )
+
+        self.assertEqual(writer._token(), "jwt-token")
+        self.assertEqual(
+            writer.requests,
+            [
+                (
+                    "POST",
+                    "https://accounts.feishu.cn/oauth/v3/token",
+                    {
+                        "grant_type": "client_credentials",
+                        "client_id": "cli_example",
+                        "client_secret": "secret-example",
+                    },
+                    False,
+                )
+            ],
+        )
+        self.assertEqual(writer._cached_token, ("jwt-token", 2740))
+
+    def test_legacy_token_response_remains_compatible(self):
+        writer = TokenInspectableWriter(
+            self.config,
+            {"tenant_access_token": "legacy-token", "expire": 120},
+        )
+
+        self.assertEqual(writer._token(), "legacy-token")
+        self.assertEqual(writer._cached_token, ("legacy-token", 1060))
 
 
 class FeishuDailyGridWriterTests(TestCase):
