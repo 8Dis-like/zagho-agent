@@ -6,14 +6,15 @@ import argparse
 import json
 import os
 import sys
-from datetime import date, datetime
+import time
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
 from .adapters import project_activity
 from .config import AgentSettings, example_configuration
 from .domain import Activity
-from .feishu import DryRunSheetWriter, FeishuDailyGridWriter, FeishuSheetsWriter
+from .feishu import DryRunSheetWriter, FeishuDailyGridWriter, FeishuLprmReader, FeishuSheetsWriter
 from .notifications import FeishuWebhookNotifier
 from .service import HabitAgent
 from .web import run_inbox
@@ -63,6 +64,29 @@ def build_parser() -> argparse.ArgumentParser:
     sync = subcommands.add_parser("sync", help="Sync pending activities to Feishu Sheets")
     sync.add_argument("--dry-run", action="store_true", help="Print rows without contacting Feishu")
 
+    monitor = subcommands.add_parser("monitor", help="Reconcile direct LPRM Sheet edits as observations")
+    monitor_actions = monitor.add_mutually_exclusive_group()
+    monitor_actions.add_argument(
+        "--subscribe-events",
+        action="store_true",
+        help="Subscribe the configured LPRM workbook to Feishu edit events",
+    )
+    monitor_actions.add_argument(
+        "--subscription-status",
+        action="store_true",
+        help="Verify that the configured LPRM event subscription is readable",
+    )
+    monitor.add_argument(
+        "--send",
+        action="store_true",
+        help="Send a privacy-preserving change count through the configured Feishu webhook",
+    )
+    monitor.add_argument(
+        "--loop",
+        action="store_true",
+        help="Run the periodic reconciliation worker using monitor.poll_interval_seconds",
+    )
+
     serve = subcommands.add_parser("serve", help="Start the authenticated mobile/automation inbox")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", default=8787, type=int)
@@ -83,6 +107,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             return _digest(agent, args)
         if args.command == "sync":
             return _sync(agent, args)
+        if args.command == "monitor":
+            return _monitor(agent, args)
         if args.command == "serve":
             run_inbox(agent, args.host, args.port)
             return 0
@@ -188,3 +214,132 @@ def _sync(agent: HabitAgent, args: argparse.Namespace) -> int:
     result = agent.sync_sheet(FeishuSheetsWriter(agent.settings.sheet))
     print("Synced %s activit%s; %s pending." % (result.delivered, "y" if result.delivered == 1 else "ies", result.pending))
     return 0
+
+
+def _monitor(agent: HabitAgent, args: argparse.Namespace) -> int:
+    if not agent.settings.monitor.enabled:
+        raise RuntimeError("Enable monitor.enabled in the configuration before monitoring LPRM.")
+    if not agent.settings.sheet.enabled:
+        raise RuntimeError("Enable sheet.enabled in the configuration before monitoring LPRM.")
+    if agent.settings.sheet.layout != "daily_grid":
+        raise RuntimeError("LPRM monitoring currently requires sheet.layout=daily_grid.")
+
+    reader = FeishuLprmReader(agent.settings.sheet)
+    if args.subscribe_events:
+        if not agent.settings.monitor.event_webhook_enabled:
+            raise RuntimeError(
+                "Enable monitor.event_webhook_enabled only after configuring the public Feishu event endpoint."
+            )
+        reader.subscribe_to_edit_events()
+        print("Subscribed the configured LPRM workbook to Feishu edit events.")
+        return 0
+    if args.subscription_status:
+        subscription = reader.edit_event_subscription()
+        if not bool(subscription.get("is_subscribe", False)):
+            raise RuntimeError(
+                "The configured LPRM workbook is not subscribed to Feishu edit events. "
+                "Run monitor --subscribe-events after configuring the public event endpoint."
+            )
+        print("The configured LPRM event subscription is readable.")
+        return 0
+    return _run_monitor(agent, reader, args)
+
+
+def _run_monitor(agent: HabitAgent, reader: FeishuLprmReader, args: argparse.Namespace) -> int:
+    """Run one pass or a resilient event-woken polling worker."""
+
+    next_scan_at = 0.0
+    scan_retry_seconds = 5
+    next_notification_attempt_at = 0.0
+    notification_retry_seconds = 5
+    first_pass = True
+
+    while True:
+        now = datetime.now(agent.timezone)
+        monotonic_now = time.monotonic()
+        queued_events = agent.store.pending_lprm_events(reader.file_token)
+        event_wait_seconds = None
+        event_ids = ()
+        if queued_events:
+            latest_received_at = queued_events[-1][1]
+            if latest_received_at.tzinfo is None:
+                latest_received_at = latest_received_at.replace(tzinfo=agent.timezone)
+            event_wait_seconds = max(
+                0.0,
+                (latest_received_at + timedelta(seconds=agent.settings.monitor.event_debounce_seconds) - now).total_seconds(),
+            )
+            if event_wait_seconds == 0:
+                event_ids = tuple(event_id for event_id, _received_at in queued_events)
+
+        should_scan = first_pass or monotonic_now >= next_scan_at or bool(event_ids)
+        if should_scan:
+            try:
+                result = agent.reconcile_lprm(reader, event_ids=event_ids)
+            except Exception as error:
+                if not args.loop:
+                    raise
+                print(
+                    "LPRM monitor pass failed; retrying in %ss: %s" % (scan_retry_seconds, error),
+                    file=sys.stderr,
+                )
+                next_scan_at = time.monotonic() + scan_retry_seconds
+                scan_retry_seconds = min(scan_retry_seconds * 2, 300)
+            else:
+                print(agent.render_lprm_monitor_update(result))
+                first_pass = False
+                scan_retry_seconds = 5
+                next_scan_at = time.monotonic() + agent.settings.monitor.poll_interval_seconds
+
+        if args.send and time.monotonic() >= next_notification_attempt_at:
+            sent = _flush_lprm_notifications(agent)
+            if sent:
+                notification_retry_seconds = 5
+                next_notification_attempt_at = 0.0
+            elif not args.loop:
+                raise RuntimeError("LPRM alert delivery failed; the update remains queued for retry.")
+            else:
+                next_notification_attempt_at = time.monotonic() + notification_retry_seconds
+                notification_retry_seconds = min(notification_retry_seconds * 2, 300)
+
+        if not args.loop:
+            return 0
+
+        sleep_candidates = [15.0, max(1.0, next_scan_at - time.monotonic())]
+        if event_wait_seconds is not None:
+            sleep_candidates.append(max(1.0, event_wait_seconds))
+        if agent.store.pending_lprm_notifications():
+            sleep_candidates.append(max(1.0, next_notification_attempt_at - time.monotonic()))
+        time.sleep(min(sleep_candidates))
+
+
+def _flush_lprm_notifications(agent: HabitAgent) -> bool:
+    """Deliver queued aggregate alerts; failures stay durable for the next pass."""
+
+    notifications = agent.store.pending_lprm_notifications()
+    if not notifications:
+        return True
+    webhook_url = os.environ.get(agent.settings.notifications.feishu_webhook_url_env, "")
+    if not webhook_url:
+        print(
+            "LPRM changes are queued locally; no monitoring alert was sent because %s is unset."
+            % agent.settings.notifications.feishu_webhook_url_env,
+            file=sys.stderr,
+        )
+        return False
+    webhook_secret = os.environ.get(agent.settings.notifications.feishu_webhook_secret_env, "")
+    notifier = FeishuWebhookNotifier(webhook_url, webhook_secret)
+    for notification in notifications:
+        attempted_at = datetime.now(agent.timezone)
+        try:
+            notifier.send(agent.render_lprm_monitor_update(notification.result))
+        except Exception as error:
+            agent.store.record_lprm_notification_failure(
+                notification.notification_id, attempted_at, str(error)
+            )
+            print(
+                "LPRM alert is queued for retry; delivery failed: %s" % error,
+                file=sys.stderr,
+            )
+            return False
+        agent.store.mark_lprm_notification_delivered(notification.notification_id, attempted_at)
+    return True

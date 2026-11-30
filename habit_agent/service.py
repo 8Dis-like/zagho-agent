@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
-from typing import Optional
+from datetime import date, datetime, timedelta
+from typing import Optional, Sequence
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from .adapters import ActivitySource, Notifier, SheetWriter, project_activity
+from .adapters import ActivitySource, LprmReader, Notifier, SheetWriter, project_activity
 from .config import AgentSettings
-from .domain import Activity, DailySummary
+from .domain import Activity, DailySummary, LprmMonitorResult
 from .intake import parse_quick_log
 from .store import ActivityStore
 
@@ -91,17 +92,121 @@ class HabitAgent:
         return message
 
     def sync_sheet(self, writer: SheetWriter) -> SyncResult:
-        pending = self.store.undelivered(writer.destination)
-        delivered = 0
-        for activity in pending:
-            category = self.settings.categories[activity.category]
-            remote_reference = writer.append(
-                project_activity(
+        lock_name = self._remote_lock_name(writer.destination)
+        holder = uuid4().hex
+        if not self.store.try_acquire_remote_lock(lock_name, holder):
+            raise RuntimeError("Another operation is using this Feishu workbook; retry shortly.")
+        try:
+            pending = self.store.undelivered(writer.destination)
+            delivered = 0
+            for activity in pending:
+                if not self.store.try_acquire_remote_lock(lock_name, holder):
+                    raise RuntimeError("Lost the Feishu workbook lock while syncing; retry safely.")
+                category = self.settings.categories[activity.category]
+                row = project_activity(
                     activity,
                     category_display_name=category.display_name,
                     category_color=category.color,
                 )
+                remote_reference = writer.append(row)
+                expected_hash = self._expected_lprm_content_hash(writer, row, remote_reference)
+                self.store.mark_delivered(
+                    activity.event_id,
+                    writer.destination,
+                    remote_reference,
+                    expected_content_hash=expected_hash,
+                )
+                delivered += 1
+            return SyncResult(delivered=delivered, pending=len(pending) - delivered)
+        finally:
+            self.store.release_remote_lock(lock_name, holder)
+
+    def reconcile_lprm(
+        self,
+        reader: LprmReader,
+        *,
+        event_ids: Sequence[str] = (),
+    ) -> LprmMonitorResult:
+        """Reconcile direct LPRM edits as observations, never guessed activities."""
+
+        lock_name = self._remote_lock_name(reader.destination)
+        holder = uuid4().hex
+        if not self.store.try_acquire_remote_lock(lock_name, holder):
+            raise RuntimeError("Another operation is using this Feishu workbook; retry shortly.")
+        try:
+            observed_at = datetime.now(self.timezone)
+            totals = {
+                "baseline_cells": 0,
+                "added": 0,
+                "updated": 0,
+                "removed": 0,
+                "conflicts": 0,
+            }
+            snapshots = reader.scan()
+            for sheet_id, cells in snapshots.items():
+                result = self.store.reconcile_lprm_cells(
+                    source=reader.source_for_sheet(sheet_id),
+                    sheet_id=sheet_id,
+                    cells=cells,
+                    destination=reader.destination,
+                    observed_at=observed_at,
+                )
+                for field in totals:
+                    totals[field] += getattr(result, field)
+            processed = self.store.mark_lprm_events_processed(event_ids, observed_at)
+            return LprmMonitorResult(
+                observed_at=observed_at,
+                event_triggers_processed=processed,
+                **totals,
             )
-            self.store.mark_delivered(activity.event_id, writer.destination, remote_reference)
-            delivered += 1
-        return SyncResult(delivered=delivered, pending=len(pending) - delivered)
+        finally:
+            self.store.release_remote_lock(lock_name, holder)
+
+    def render_lprm_monitor_update(self, result: LprmMonitorResult) -> str:
+        """Render privacy-preserving monitoring status for logs or mobile alerts."""
+
+        timestamp = self._timezone_timestamp(result.observed_at)
+        if result.baseline_cells and not result.has_changes:
+            return (
+                "LPRM monitor baseline — %s\n"
+                "%s existing material cells recorded as observations; no time estimates were inferred."
+                % (timestamp, result.baseline_cells)
+            )
+        if not result.has_changes:
+            return "LPRM monitor — %s\nNo new direct sheet changes detected." % timestamp
+        lines = ["LPRM changed — %s" % timestamp]
+        if result.added:
+            lines.append("New manual items: %s" % result.added)
+        if result.updated:
+            lines.append("Edited manual items: %s" % result.updated)
+        if result.removed:
+            lines.append("Removed manual items: %s" % result.removed)
+        if result.conflicts:
+            lines.append("Agent-owned cells changed manually: %s" % result.conflicts)
+        if result.event_triggers_processed:
+            lines.append("Feishu edit events reconciled: %s" % result.event_triggers_processed)
+        return "\n".join(lines)
+
+    def _timezone_timestamp(self, value: datetime) -> str:
+        offset = value.utcoffset() or timedelta()
+        sign = "+" if offset >= timedelta() else "-"
+        total_minutes = abs(int(offset.total_seconds() // 60))
+        return "%s %s (UTC%s%02d:%02d)" % (
+            value.strftime("%Y-%m-%d %H:%M:%S"),
+            self.settings.timezone,
+            sign,
+            total_minutes // 60,
+            total_minutes % 60,
+        )
+
+    @staticmethod
+    def _remote_lock_name(destination: str) -> str:
+        return "feishu-workbook:%s" % destination
+
+    @staticmethod
+    def _expected_lprm_content_hash(writer: SheetWriter, row, remote_reference: str) -> str:
+        expected_hash = getattr(writer, "expected_lprm_content_hash", None)
+        if not callable(expected_hash):
+            return ""
+        value = expected_hash(row, remote_reference)
+        return str(value or "")

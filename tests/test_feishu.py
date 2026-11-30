@@ -3,7 +3,15 @@ from unittest import TestCase
 
 from habit_agent.adapters import SheetRow
 from habit_agent.config import SheetConfig
-from habit_agent.feishu import FeishuAPIError, FeishuDailyGridWriter, FeishuSheetsWriter, column_label, column_number
+from habit_agent.feishu import (
+    FeishuAPIError,
+    FeishuDailyGridWriter,
+    FeishuLprmReader,
+    FeishuSheetsWriter,
+    column_label,
+    column_number,
+)
+from habit_agent.domain import lprm_content_hash
 
 
 class InspectableWriter(FeishuSheetsWriter):
@@ -47,6 +55,25 @@ class InspectableDailyGridWriter(FeishuDailyGridWriter):
 
     def _put_value(self, sheet_id, column, row_number, value):
         self.writes.append((sheet_id, column, row_number, value))
+
+
+class InspectableLprmReader(FeishuLprmReader):
+    def __init__(self, config, matrices):
+        super().__init__(config, environ={"FEISHU_ACCESS_TOKEN": "token"})
+        self.matrices = matrices
+
+    def _get_daily_grid(self, sheet_id):
+        return self.matrices[sheet_id], 1
+
+
+class SubscriptionInspectableLprmReader(FeishuLprmReader):
+    def __init__(self, config):
+        super().__init__(config, environ={"FEISHU_ACCESS_TOKEN": "token"})
+        self.requests = []
+
+    def _request(self, method, path, payload=None, **kwargs):
+        self.requests.append((method, path, payload))
+        return {}
 
 
 class FeishuWriterTests(TestCase):
@@ -179,7 +206,7 @@ class FeishuDailyGridWriterTests(TestCase):
         matrix = [["2026/11/1", {"type": "formula", "text": "=COUNTA($C1:$T1)"}, "Old material", ""]]
         writer = InspectableDailyGridWriter(self.config, matrix)
 
-        self.assertEqual(writer.append(self.row), "november-tab!D1")
+        self.assertEqual(writer.append(self.row), "sheet-token:november-tab!D1")
         self.assertEqual(writer.ranges, [("november-tab", "A1:T31")])
         self.assertEqual(len(writer.writes), 1)
         sheet_id, column, row_number, value = writer.writes[0]
@@ -191,7 +218,7 @@ class FeishuDailyGridWriterTests(TestCase):
         matrix = [["2026/11/1", "1", "A paper"]]
         writer = InspectableDailyGridWriter(self.config, matrix)
 
-        self.assertEqual(writer.append(self.row), "november-tab!C1")
+        self.assertEqual(writer.append(self.row), "sheet-token:november-tab!C1")
         self.assertEqual(writer.writes, [])
 
     def test_unmapped_month_and_missing_date_fail_before_writes(self):
@@ -226,3 +253,91 @@ class FeishuDailyGridWriterTests(TestCase):
 
         writer.append(plain_row)
         self.assertEqual(writer.writes[0], ("november-tab", "C", 1, "A paper · 30m"))
+
+    def test_expected_agent_hash_matches_the_written_lprm_formula(self):
+        writer = InspectableDailyGridWriter(self.config, [["2026/11/1", "0", ""]])
+
+        remote_reference = writer.append(self.row)
+        formula = writer.writes[0][3]
+        display_text, url = FeishuLprmReader._material_content(formula)
+
+        self.assertEqual(
+            writer.expected_lprm_content_hash(self.row, remote_reference),
+            lprm_content_hash("2026-11-01", display_text, url),
+        )
+
+
+class FeishuLprmReaderTests(TestCase):
+    def test_reader_extracts_material_cells_without_writing(self):
+        config = SheetConfig(
+            enabled=True,
+            provider="feishu_sheets",
+            api_base_url="https://open.feishu.cn/open-apis",
+            access_token_env="FEISHU_ACCESS_TOKEN",
+            app_id_env="FEISHU_APP_ID",
+            app_secret_env="FEISHU_APP_SECRET",
+            spreadsheet_token="sheet-token",
+            sheet_id="default-tab",
+            header_row=0,
+            first_data_row=1,
+            columns={},
+            layout="daily_grid",
+            monthly_sheet_ids={"2026-11": "november-tab"},
+            date_column="A",
+            count_column="B",
+            material_start_column="C",
+            material_end_column="T",
+            last_data_row=31,
+        )
+        reader = InspectableLprmReader(
+            config,
+            {
+                "november-tab": [
+                    [
+                        "2026/11/1",
+                        "2",
+                        {"type": "formula", "text": '=HYPERLINK("https://example.com/paper","A paper")'},
+                        "A video",
+                    ]
+                ]
+            },
+        )
+
+        snapshot = reader.scan()["november-tab"]
+
+        self.assertEqual(
+            [(cell.cell, cell.display_text) for cell in snapshot],
+            [("C1", "A paper"), ("D1", "A video")],
+        )
+        self.assertEqual(snapshot[0].url, "https://example.com/paper")
+        self.assertEqual(snapshot[0].local_date, "2026-11-01")
+        self.assertEqual(snapshot[0].source_key, "sheet-token:november-tab!C1")
+        self.assertEqual(reader.destination, "feishu_daily_grid:sheet-token")
+
+    def test_reader_uses_the_document_subscription_endpoints(self):
+        config = SheetConfig(
+            enabled=True,
+            provider="feishu_sheets",
+            api_base_url="https://open.feishu.cn/open-apis",
+            access_token_env="FEISHU_ACCESS_TOKEN",
+            app_id_env="FEISHU_APP_ID",
+            app_secret_env="FEISHU_APP_SECRET",
+            spreadsheet_token="sheet-token",
+            sheet_id="default-tab",
+            header_row=0,
+            first_data_row=1,
+            columns={},
+            layout="daily_grid",
+        )
+        reader = SubscriptionInspectableLprmReader(config)
+
+        reader.subscribe_to_edit_events()
+        reader.edit_event_subscription()
+
+        self.assertEqual(
+            reader.requests,
+            [
+                ("POST", "/drive/v1/files/sheet-token/subscribe?file_type=sheet", {}),
+                ("GET", "/drive/v1/files/sheet-token/get_subscribe?file_type=sheet", None),
+            ],
+        )

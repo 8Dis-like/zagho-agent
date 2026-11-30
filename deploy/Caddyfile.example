@@ -1,0 +1,25 @@
+# Replace lprm.example.com with a hostname you control before installing.
+# Caddy obtains and renews TLS certificates automatically when ports 80 and 443
+# reach this host. The inbox itself remains bound to localhost.
+#
+# This host deliberately exposes only the Feishu callback and health check.
+# Do not publish /v1/log here: put mobile capture behind a separate private
+# ingress. The callback uses Feishu's plaintext verification-token mode in this
+# release, which is a lower-security compatibility option; keep the hostname
+# dedicated and the token long/random.
+
+lprm.example.com {
+    @feishu_event path /v1/feishu/events
+    handle @feishu_event {
+        reverse_proxy 127.0.0.1:8787
+    }
+
+    @health path /health
+    handle @health {
+        reverse_proxy 127.0.0.1:8787
+    }
+
+    handle {
+        respond "not found" 404
+    }
+}

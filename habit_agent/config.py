@@ -71,6 +71,23 @@ class InboxConfig:
 
 
 @dataclass(frozen=True)
+class MonitorConfig:
+    """Settings for observing direct edits to the configured LPRM sheet."""
+
+    enabled: bool
+    poll_interval_seconds: int
+    event_debounce_seconds: int
+    event_webhook_enabled: bool
+    event_verification_token_env: str
+
+    def __post_init__(self) -> None:
+        if self.poll_interval_seconds < 60:
+            raise ValueError("monitor.poll_interval_seconds must be at least 60")
+        if self.event_debounce_seconds < 1:
+            raise ValueError("monitor.event_debounce_seconds must be at least 1")
+
+
+@dataclass(frozen=True)
 class AgentSettings:
     database_path: Path
     timezone: str
@@ -80,6 +97,7 @@ class AgentSettings:
     sheet: SheetConfig
     notifications: NotificationConfig
     inbox: InboxConfig
+    monitor: MonitorConfig
     config_path: Path
     extra: Mapping[str, Any] = field(default_factory=dict)
 
@@ -152,6 +170,7 @@ class AgentSettings:
 
         raw_notifications = raw.get("notifications", {})
         raw_inbox = raw.get("inbox", {})
+        raw_monitor = raw.get("monitor", {})
         database_path = Path(str(raw.get("database_path", ".data/habit-agent.sqlite3")))
         if not database_path.is_absolute():
             database_path = (config_path.parent / database_path).resolve()
@@ -164,6 +183,7 @@ class AgentSettings:
             "sheet",
             "notifications",
             "inbox",
+            "monitor",
         }
         return cls(
             database_path=database_path,
@@ -183,6 +203,15 @@ class AgentSettings:
             ),
             inbox=InboxConfig(
                 shared_secret_env=str(raw_inbox.get("shared_secret_env", "HABIT_AGENT_INBOX_SECRET"))
+            ),
+            monitor=MonitorConfig(
+                enabled=bool(raw_monitor.get("enabled", False)),
+                poll_interval_seconds=int(raw_monitor.get("poll_interval_seconds", 900)),
+                event_debounce_seconds=int(raw_monitor.get("event_debounce_seconds", 20)),
+                event_webhook_enabled=bool(raw_monitor.get("event_webhook_enabled", False)),
+                event_verification_token_env=str(
+                    raw_monitor.get("event_verification_token_env", "FEISHU_EVENT_VERIFICATION_TOKEN")
+                ),
             ),
             config_path=config_path,
             extra={key: value for key, value in raw.items() if key not in known_keys},
@@ -242,4 +271,11 @@ def example_configuration() -> Dict[str, Any]:
             "feishu_webhook_secret_env": "FEISHU_BOT_WEBHOOK_SECRET",
         },
         "inbox": {"shared_secret_env": "HABIT_AGENT_INBOX_SECRET"},
+        "monitor": {
+            "enabled": False,
+            "poll_interval_seconds": 900,
+            "event_debounce_seconds": 20,
+            "event_webhook_enabled": False,
+            "event_verification_token_env": "FEISHU_EVENT_VERIFICATION_TOKEN",
+        },
     }

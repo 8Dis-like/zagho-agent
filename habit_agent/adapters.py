@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional, Protocol, Tuple
 
-from .domain import Activity
+from .domain import Activity, LprmCell
 
 
 @dataclass(frozen=True)
@@ -42,6 +42,19 @@ class ActivitySource(Protocol):
 
     def collect(self, cursor: Optional[str]) -> Tuple[tuple[Activity, ...], Optional[str]]:
         """Return activities since cursor and the next committed cursor."""
+
+
+class LprmReader(Protocol):
+    """Read a full LPRM daily-grid snapshot without writing to Feishu."""
+
+    destination: str
+    file_token: str
+
+    def scan(self) -> Mapping[str, Tuple[LprmCell, ...]]:
+        """Return material cells grouped by configured sheet/tab ID."""
+
+    def source_for_sheet(self, sheet_id: str) -> str:
+        """Return a stable local cursor namespace for a sheet/tab."""
 
 
 def project_activity(

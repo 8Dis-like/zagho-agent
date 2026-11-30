@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodic Feishu sync for Zagho habit-agent
+
+[Timer]
+OnBootSec=2m
+OnUnitActiveSec=5m
+RandomizedDelaySec=20s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

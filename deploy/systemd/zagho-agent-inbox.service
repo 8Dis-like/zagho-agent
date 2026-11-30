@@ -1,0 +1,19 @@
+[Unit]
+Description=Zagho habit-agent authenticated inbox and Feishu event receiver
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/srv/zagho-agent/deploy
+Environment=HABIT_AGENT_CONFIG_DIR=/srv/zagho-agent/config
+Environment=HABIT_AGENT_ENV_FILE=/etc/zagho-agent/zagho-agent.env
+ExecStartPre=/usr/bin/test -f /srv/zagho-agent/config/habit-agent.json
+ExecStartPre=/usr/bin/test -f /etc/zagho-agent/zagho-agent.env
+ExecStart=/usr/bin/docker compose -f /srv/zagho-agent/deploy/compose.yml up -d --build inbox monitor
+ExecStop=/usr/bin/docker compose -f /srv/zagho-agent/deploy/compose.yml stop inbox monitor
+
+[Install]
+WantedBy=multi-user.target

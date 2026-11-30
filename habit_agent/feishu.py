@@ -20,6 +20,7 @@ from urllib.request import Request, urlopen
 
 from .adapters import SheetRow
 from .config import SheetConfig
+from .domain import LprmCell, lprm_content_hash
 
 
 class FeishuAPIError(RuntimeError):
@@ -58,6 +59,10 @@ def _cell_text(value: Any) -> str:
 
 
 _DATE_RE = re.compile(r"(\d{4})\D+(\d{1,2})\D+(\d{1,2})")
+_HYPERLINK_RE = re.compile(
+    r'^\s*=\s*HYPERLINK\("(?P<url>(?:[^"]|"")*)"\s*,\s*"(?P<label>(?:[^"]|"")*)"\)\s*$',
+    re.IGNORECASE,
+)
 
 
 def _formula_string(value: str) -> str:
@@ -316,9 +321,31 @@ class FeishuDailyGridWriter(FeishuSheetsWriter):
                 )
             )
         if already_present:
-            return "%s!%s%s" % (sheet_id, target_column, target_row)
+            return self._lprm_reference(sheet_id, target_column, target_row)
         self._put_value(sheet_id, target_column, target_row, self._display_value(row, display))
-        return "%s!%s%s" % (sheet_id, target_column, target_row)
+        return self._lprm_reference(sheet_id, target_column, target_row)
+
+    def expected_lprm_content_hash(self, row: SheetRow, remote_reference: str) -> str:
+        """Return the exact fingerprint a later LPRM scan should observe.
+
+        The ledger uses this to distinguish a legitimate later agent write into
+        a reused blank slot from a manual edit of an older agent-owned cell.
+        ``remote_reference`` is accepted so other writer implementations can
+        share the same optional interface.
+        """
+
+        del remote_reference
+        activity_day = self._activity_day(row)
+        return lprm_content_hash(
+            activity_day.isoformat(),
+            self._display_text(row),
+            _http_url(str(row.values.get("url", ""))),
+        )
+
+    def _lprm_reference(self, sheet_id: str, column: str, row_number: int) -> str:
+        """Namespace an LPRM cell receipt by workbook as well as tab/cell."""
+
+        return "%s:%s!%s%s" % (self.sheet.spreadsheet_token, sheet_id, column, row_number)
 
     def preview(self, row: SheetRow) -> Dict[str, Any]:
         """Describe an offline sync without guessing which slot is empty."""
@@ -471,6 +498,149 @@ class FeishuDailyGridWriter(FeishuSheetsWriter):
             "/sheets/v2/spreadsheets/%s/values" % self.sheet.spreadsheet_token,
             {"valueRange": {"range": range_ref, "values": [[value]]}},
         )
+
+
+class FeishuLprmReader(FeishuSheetsWriter):
+    """Read non-empty LPRM material cells without modifying the workbook.
+
+    A Sheets edit event is only a wake-up signal; this reader reconciles the
+    configured daily-grid range to find the actual cell-level changes.
+    """
+
+    def __init__(
+        self,
+        sheet: SheetConfig,
+        *,
+        environ: Optional[Mapping[str, str]] = None,
+        now: Callable[[], float] = time.time,
+    ) -> None:
+        if sheet.layout != "daily_grid":
+            raise ValueError("FeishuLprmReader requires sheet.layout=daily_grid")
+        super().__init__(sheet, environ=environ, now=now)
+        if column_number(sheet.material_start_column) > column_number(sheet.material_end_column):
+            raise ValueError("daily_grid.material_start_column must be before material_end_column")
+        self.destination = "feishu_daily_grid:%s" % sheet.spreadsheet_token
+
+    @property
+    def file_token(self) -> str:
+        return self.sheet.spreadsheet_token
+
+    def scan(self) -> Dict[str, Tuple[LprmCell, ...]]:
+        """Return a full snapshot of every explicitly configured LPRM tab."""
+
+        return {sheet_id: tuple(self._scan_sheet(sheet_id)) for sheet_id in self._sheet_ids()}
+
+    def source_for_sheet(self, sheet_id: str) -> str:
+        return "feishu_lprm:%s:%s" % (self.sheet.spreadsheet_token, sheet_id)
+
+    def subscribe_to_edit_events(self) -> Dict[str, Any]:
+        """Subscribe this app identity to edits of the configured workbook."""
+
+        return self._request(
+            "POST",
+            "/drive/v1/files/%s/subscribe?file_type=sheet"
+            % quote(self.sheet.spreadsheet_token, safe=""),
+            {},
+        )
+
+    def edit_event_subscription(self) -> Dict[str, Any]:
+        """Read the current workbook event-subscription state."""
+
+        return self._request(
+            "GET",
+            "/drive/v1/files/%s/get_subscribe?file_type=sheet"
+            % quote(self.sheet.spreadsheet_token, safe=""),
+        )
+
+    def _sheet_ids(self) -> Tuple[str, ...]:
+        candidates = self.sheet.monthly_sheet_ids.values() or (self.sheet.sheet_id,)
+        return tuple(dict.fromkeys(str(value) for value in candidates if str(value)))
+
+    def _scan_sheet(self, sheet_id: str) -> List[LprmCell]:
+        matrix, first_column = self._get_daily_grid(sheet_id)
+        date_index = column_number(self.sheet.date_column) - first_column
+        start = column_number(self.sheet.material_start_column)
+        end = column_number(self.sheet.material_end_column)
+        cells: List[LprmCell] = []
+        for row_offset, values in enumerate(matrix):
+            if date_index >= len(values):
+                continue
+            local_date = self._parse_date(_cell_text(values[date_index]))
+            if local_date is None:
+                continue
+            row_number = self.sheet.first_data_row + row_offset
+            for column_number_value in range(start, end + 1):
+                value_index = column_number_value - first_column
+                value = values[value_index] if value_index < len(values) else ""
+                display_text, url = self._material_content(value)
+                if not display_text:
+                    continue
+                cell = "%s%s" % (column_label(column_number_value), row_number)
+                content_hash = lprm_content_hash(local_date.isoformat(), display_text, url)
+                cells.append(
+                    LprmCell(
+                        source_key="%s:%s!%s" % (self.sheet.spreadsheet_token, sheet_id, cell),
+                        sheet_id=sheet_id,
+                        cell=cell,
+                        local_date=local_date.isoformat(),
+                        display_text=display_text,
+                        url=url,
+                        content_hash=content_hash,
+                    )
+                )
+        return cells
+
+    def _get_daily_grid(self, sheet_id: str) -> Tuple[List[List[Any]], int]:
+        first_column = min(
+            column_number(self.sheet.date_column),
+            column_number(self.sheet.material_start_column),
+            column_number(self.sheet.material_end_column),
+        )
+        last_column = max(
+            column_number(self.sheet.date_column),
+            column_number(self.sheet.material_start_column),
+            column_number(self.sheet.material_end_column),
+        )
+        range_ref = "%s%s:%s%s" % (
+            column_label(first_column),
+            self.sheet.first_data_row,
+            column_label(last_column),
+            self.sheet.last_data_row,
+        )
+        encoded_range = quote("%s!%s" % (sheet_id, range_ref), safe="!")
+        payload = self._request(
+            "GET",
+            "/sheets/v2/spreadsheets/%s/values/%s" % (self.sheet.spreadsheet_token, encoded_range),
+        )
+        value_range = payload.get("valueRange", payload.get("value_range", {}))
+        raw_values = value_range.get("values", [])
+        if not isinstance(raw_values, list):
+            raise FeishuAPIError("Feishu returned an invalid sheet value range")
+        return [list(value) if isinstance(value, list) else [] for value in raw_values], first_column
+
+    @staticmethod
+    def _parse_date(value: str) -> Optional[date]:
+        candidate = _DATE_RE.search(value)
+        if not candidate:
+            return None
+        try:
+            return date(*(int(part) for part in candidate.groups()))
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _material_content(value: Any) -> Tuple[str, Optional[str]]:
+        text = _cell_text(value)
+        url: Optional[str] = None
+        if isinstance(value, dict):
+            candidate_url = value.get("url", value.get("link", ""))
+            url = _http_url(str(candidate_url)) if candidate_url else None
+        match = _HYPERLINK_RE.match(text)
+        if match:
+            raw_url = match.group("url").replace('""', '"')
+            raw_label = match.group("label").replace('""', '"')
+            return raw_label.strip(), _http_url(raw_url)
+        return text, url
 
 
 class DryRunSheetWriter:

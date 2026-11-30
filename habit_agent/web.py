@@ -15,9 +15,20 @@ from .service import HabitAgent
 
 
 class HabitInboxServer(ThreadingHTTPServer):
-    def __init__(self, server_address, handler_class, agent: HabitAgent, shared_secret: str) -> None:
+    def __init__(
+        self,
+        server_address,
+        handler_class,
+        agent: HabitAgent,
+        shared_secret: str,
+        *,
+        lprm_event_processor: Optional["LprmEventQueue"] = None,
+        event_verification_token: str = "",
+    ) -> None:
         self.agent = agent
         self.shared_secret = shared_secret
+        self.lprm_event_processor = lprm_event_processor
+        self.event_verification_token = event_verification_token
         super().__init__(server_address, handler_class)
 
 
@@ -32,6 +43,9 @@ class HabitInboxHandler(BaseHTTPRequestHandler):
         self._respond(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
     def do_POST(self) -> None:  # noqa: N802
+        if self.path == "/v1/feishu/events":
+            self._handle_feishu_event()
+            return
         if self.path != "/v1/log":
             self._respond(HTTPStatus.NOT_FOUND, {"error": "not found"})
             return
@@ -61,6 +75,23 @@ class HabitInboxHandler(BaseHTTPRequestHandler):
                 "category": activity.category,
             },
         )
+
+    def _handle_feishu_event(self) -> None:
+        processor = self.server.lprm_event_processor
+        if processor is None:
+            self._respond(HTTPStatus.NOT_FOUND, {"error": "not found"})
+            return
+        try:
+            payload = self._read_json()
+        except ValueError as error:
+            self._respond(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+            return
+        status, body = process_feishu_event(
+            payload,
+            processor=processor,
+            verification_token=self.server.event_verification_token,
+        )
+        self._respond(status, body)
 
     def _read_json(self) -> Dict[str, Any]:
         try:
@@ -98,6 +129,45 @@ def _optional_text(value: Any) -> Optional[str]:
         return None
     text = str(value).strip()
     return text or None
+
+
+def process_feishu_event(
+    payload: Dict[str, Any],
+    *,
+    processor: Any,
+    verification_token: str,
+) -> tuple[HTTPStatus, Dict[str, Any]]:
+    """Validate the Feishu webhook envelope and queue only this LPRM's edits."""
+
+    header = payload.get("header", {})
+    if not isinstance(header, dict):
+        header = {}
+    supplied_token = str(payload.get("token", header.get("token", "")))
+    if verification_token and not hmac.compare_digest(supplied_token, verification_token):
+        return HTTPStatus.UNAUTHORIZED, {"error": "invalid Feishu event token"}
+    if payload.get("type") == "url_verification":
+        challenge = payload.get("challenge")
+        if not isinstance(challenge, str) or not challenge:
+            return HTTPStatus.BAD_REQUEST, {"error": "missing challenge"}
+        return HTTPStatus.OK, {"challenge": challenge}
+
+    event = payload.get("event", {})
+    if not isinstance(event, dict):
+        return HTTPStatus.BAD_REQUEST, {"error": "invalid Feishu event"}
+    event_type = str(header.get("event_type", payload.get("event_type", "")))
+    event_id = str(header.get("event_id", event.get("event_id", "")))
+    file_value = event.get("file", {})
+    file = file_value if isinstance(file_value, dict) else {}
+    file_token = str(event.get("file_token", file.get("file_token", "")))
+    file_type = str(event.get("file_type", file.get("file_type", "")))
+    if event_type != "drive.file.edit_v1" or file_type != "sheet":
+        return HTTPStatus.OK, {}
+    if file_token != processor.file_token:
+        return HTTPStatus.OK, {}
+    if not event_id:
+        return HTTPStatus.BAD_REQUEST, {"error": "missing Feishu event ID"}
+    processor.enqueue(event_id)
+    return HTTPStatus.OK, {}
 
 
 def _parse_timestamp(raw: Any, agent: HabitAgent) -> datetime:
@@ -144,13 +214,52 @@ def ingest_payload(agent: HabitAgent, payload: Dict[str, Any]) -> Activity:
     )
 
 
+class LprmEventQueue:
+    """Durably queue a Feishu edit wake-up without scanning in the web process.
+
+    The continuous monitor worker is the single reconciler. Keeping the HTTP
+    receiver to a small SQLite insert lets Feishu receive its fast 200 response
+    while preventing concurrent stale snapshot scans.
+    """
+
+    def __init__(self, agent: HabitAgent, file_token: str) -> None:
+        self.agent = agent
+        self.file_token = file_token
+
+    def enqueue(self, event_id: str) -> bool:
+        return self.agent.store.record_lprm_event(
+            event_id,
+            self.file_token,
+            datetime.now(self.agent.timezone),
+        )
+
+
 def run_inbox(agent: HabitAgent, host: str, port: int) -> None:
     secret = os.environ.get(agent.settings.inbox.shared_secret_env, "")
     if not secret:
         raise RuntimeError(
             "Set %s before exposing the inbox." % agent.settings.inbox.shared_secret_env
         )
-    server = HabitInboxServer((host, port), HabitInboxHandler, agent, secret)
+    processor: Optional[LprmEventQueue] = None
+    event_token = ""
+    if agent.settings.monitor.enabled and agent.settings.monitor.event_webhook_enabled:
+        if agent.settings.sheet.layout != "daily_grid":
+            raise RuntimeError("Feishu LPRM events require sheet.layout=daily_grid.")
+        event_token = os.environ.get(agent.settings.monitor.event_verification_token_env, "")
+        if not event_token:
+            raise RuntimeError(
+                "Set %s before enabling Feishu LPRM events."
+                % agent.settings.monitor.event_verification_token_env
+            )
+        processor = LprmEventQueue(agent, agent.settings.sheet.spreadsheet_token)
+    server = HabitInboxServer(
+        (host, port),
+        HabitInboxHandler,
+        agent,
+        secret,
+        lprm_event_processor=processor,
+        event_verification_token=event_token,
+    )
     print("Habit inbox listening on http://%s:%s" % (host, port))
     try:
         server.serve_forever()

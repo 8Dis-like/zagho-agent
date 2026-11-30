@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+import hashlib
+import json
 from typing import Dict, Optional
 from uuid import uuid4
 
@@ -60,3 +62,61 @@ class DailySummary:
     @property
     def total_hours(self) -> float:
         return round(self.total_minutes / 60, 1)
+
+
+@dataclass(frozen=True)
+class LprmCell:
+    """One non-empty material cell observed in the LPRM daily grid.
+
+    An observation is intentionally not an ``Activity``: a sheet cell has no
+    trustworthy duration, device, or category on its own.
+    """
+
+    source_key: str
+    sheet_id: str
+    cell: str
+    local_date: str
+    display_text: str
+    content_hash: str
+    url: Optional[str] = None
+
+
+def lprm_content_hash(local_date: str, display_text: str, url: Optional[str]) -> str:
+    """Create the stable fingerprint shared by LPRM reads and agent writes."""
+
+    return hashlib.sha256(
+        json.dumps(
+            {"date": local_date, "text": display_text, "url": url},
+            ensure_ascii=False,
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+@dataclass(frozen=True)
+class LprmMonitorResult:
+    """Counts from one reconciliation pass, without exposing material titles."""
+
+    observed_at: datetime
+    baseline_cells: int = 0
+    added: int = 0
+    updated: int = 0
+    removed: int = 0
+    conflicts: int = 0
+    event_triggers_processed: int = 0
+
+    @property
+    def change_count(self) -> int:
+        return self.added + self.updated + self.removed + self.conflicts
+
+    @property
+    def has_changes(self) -> bool:
+        return bool(self.change_count)
+
+
+@dataclass(frozen=True)
+class LprmNotification:
+    """One durable, privacy-preserving LPRM update awaiting delivery."""
+
+    notification_id: int
+    result: LprmMonitorResult

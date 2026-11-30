@@ -1,0 +1,80 @@
+# macOS always-on monitor
+
+This is the immediate deployment path for this Mac. It keeps one local
+LaunchAgent running and polls LPRM every 15 minutes by default. It needs
+outbound HTTPS only, so it is private and does not require a VPS, domain, or
+public callback.
+
+It is intentionally polling-only: set `event_webhook_enabled` to `false` in
+the private configuration. A public Feishu event webhook is an optional later
+upgrade; it requires a continuously reachable HTTPS hostname.
+
+## One-time setup
+
+1. In `config/habit-agent.json`, add or update:
+
+   ```json
+   "monitor": {
+     "enabled": true,
+     "poll_interval_seconds": 900,
+     "event_debounce_seconds": 20,
+     "event_webhook_enabled": false,
+     "event_verification_token_env": "FEISHU_EVENT_VERIFICATION_TOKEN"
+   }
+   ```
+
+2. Create the private environment file and add the Feishu app credentials:
+
+   ```bash
+   cp deploy/macos/habit-agent.env.example config/habit-agent.env
+   chmod 600 config/habit-agent.env
+   ```
+
+   Use `FEISHU_APP_ID` and `FEISHU_APP_SECRET` for the self-built Feishu app;
+   do not put them in the JSON configuration or Git. Add the private custom
+   bot webhook only if you want change counts pushed to your phone.
+
+3. Check the first read-only pass before enabling the service:
+
+   ```bash
+   /usr/bin/python3 -m habit_agent --config /Users/zagho/Dots/config/habit-agent.json monitor
+   ```
+
+   It creates a silent baseline: current LPRM cells become observations, not
+   guessed time-spent activities.
+
+4. Install and start the user service:
+
+   ```bash
+   mkdir -p config/.data
+   mkdir -p "$HOME/Library/LaunchAgents"
+   cp deploy/macos/com.zagho.habit-agent.monitor.plist \
+     "$HOME/Library/LaunchAgents/com.zagho.habit-agent.monitor.plist"
+   launchctl bootout "gui/$(id -u)"/com.zagho.habit-agent.monitor 2>/dev/null || true
+   launchctl bootstrap "gui/$(id -u)" \
+     "$HOME/Library/LaunchAgents/com.zagho.habit-agent.monitor.plist"
+   launchctl kickstart -k "gui/$(id -u)"/com.zagho.habit-agent.monitor
+   ```
+
+The committed plist is intentionally tailored to `/Users/zagho/Dots`. If the
+repository moves, update every path in the plist before loading it.
+
+## Verify and operate
+
+```bash
+launchctl print "gui/$(id -u)"/com.zagho.habit-agent.monitor
+tail -f config/.data/monitor.out.log
+tail -f config/.data/monitor.err.log
+```
+
+To stop it, run:
+
+```bash
+launchctl bootout "gui/$(id -u)"/com.zagho.habit-agent.monitor
+```
+
+The Mac must be powered, online, awake, and normally logged in. While it
+sleeps or is shut down, it cannot observe edits. The next successful poll
+reconciles the durable SQLite ledger; edits that are created and then reverted
+entirely between polls cannot be seen. For near-real-time event wakeups even
+while this Mac is unavailable, use the VPS bundle in `deploy/README.md`.

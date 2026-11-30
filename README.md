@@ -42,6 +42,8 @@ The coloured cells belong to the **daily count in column B**, not to a material 
 - A daily-grid Feishu writer that targets `C:T` and preserves the existing date/count formula layout.
 - An authenticated HTTP inbox for Shortcuts, a Mac automation, or a future Feishu chat adapter.
 - A Feishu custom-bot webhook path for elegant outbound daily updates.
+- An LPRM observer that baselines the daily grid, detects later direct edits,
+  and keeps manual sheet observations separate from timed activities.
 - Tests, Docker scaffolding, and CI to keep the small core dependable as the system grows.
 
 ## Start locally
@@ -152,6 +154,50 @@ python3 -m habit_agent digest --send
 
 Schedule that command with launchd, cron, or your deployment platform. A custom webhook bot can push a recap to its group, but it cannot receive a message from you. Two-way Feishu chat capture requires a Feishu application bot with a receive-message event subscription.
 
+## Monitor direct LPRM changes
+
+The original LPRM grid contains titles and hyperlinks, but not reliably the
+duration, device, or category required for a time-spent activity. The monitor
+therefore treats direct sheet edits as **observations**, never silently turns
+them into guessed activities.
+
+Enable the private configuration block below only after the Feishu app can read
+the LPRM workbook:
+
+```json
+{
+  "monitor": {
+    "enabled": true,
+    "poll_interval_seconds": 900,
+    "event_debounce_seconds": 20,
+    "event_webhook_enabled": true,
+    "event_verification_token_env": "FEISHU_EVENT_VERIFICATION_TOKEN"
+  }
+}
+```
+
+`python3 -m habit_agent monitor` performs a full, read-only reconciliation of
+the configured daily-grid tabs. The first successful pass creates a silent
+baseline; later passes report aggregate counts of new, edited, removed, and
+agent-cell-conflict observations. `--send` puts those privacy-preserving
+counts in a durable local outbox before delivery through the Feishu custom bot,
+so a transient bot failure is retried rather than silently losing an update.
+
+For fast detection, expose `POST /v1/feishu/events` over public HTTPS, configure
+the Feishu `drive.file.edit_v1` event, and subscribe the workbook with:
+
+```bash
+python3 -m habit_agent monitor --subscribe-events
+```
+
+The event is an at-least-once wake-up signal, not a cell diff: the HTTPS
+receiver only queues and de-duplicates its event ID; one continuous monitor
+worker reads the configured grid after a short debounce. A low-rate periodic
+poll remains the safety net and the worker retries transient Feishu/SQLite
+errors with backoff. The app identity needs owner/administrator authority to
+create the document subscription; see the [Feishu event reference](https://open.feishu.cn/document/server-docs/docs/drive-v1/event/list/file-edited)
+and [subscription API](https://open.feishu.cn/document/server-docs/docs/drive-v1/event/subscribe).
+
 ## Device boundaries and the roadmap
 
 “Any device signed into my Feishu account” is a good product goal, but a Feishu login does not expose device-wide browser history, screen time, or app activity to an app. The agent therefore begins with transparent, opted-in capture and uses the device label you supply (`MacBook`, `iPad`, or `iPhone`).
@@ -192,12 +238,20 @@ docker run --rm \
 
 Schedule that command every few minutes after first verifying a deliberate one-item sync. Do not expose the inbox without authentication, and do not expect a cloud deployment to collect passive activity from personal devices—it can accept explicit captures, run scheduled digests, and synchronize the Feishu journal.
 
+For an immediate private, always-on monitor on this Mac, see
+[deploy/macos/README.md](deploy/macos/README.md). It polls while the Mac is
+awake and online, so it needs neither a VPS nor public ingress. For a
+production single-host deployment with a durable SQLite volume, HTTPS event
+receiver, continuous monitor worker, non-overlapping sync timer, and setup
+commands, see [deploy/README.md](deploy/README.md). A GitHub repository by
+itself is not a runtime.
+
 ## Project map
 
 - [habit_agent/domain.py](habit_agent/domain.py) — stable activity and summary data model.
-- [habit_agent/store.py](habit_agent/store.py) — local SQLite ledger, cursors, and delivery receipts.
-- [habit_agent/feishu.py](habit_agent/feishu.py) — Feishu Sheet integration and daily-grid writer.
-- [habit_agent/web.py](habit_agent/web.py) — authenticated intake endpoint.
+- [habit_agent/store.py](habit_agent/store.py) — local SQLite ledger, delivery receipts, and LPRM observations.
+- [habit_agent/feishu.py](habit_agent/feishu.py) — Feishu Sheet reader/writer and document-event subscription client.
+- [habit_agent/web.py](habit_agent/web.py) — authenticated intake and Feishu event endpoints.
 - [habit_agent/service.py](habit_agent/service.py) — orchestration shared by every adapter.
 - [config/habit-agent.example.json](config/habit-agent.example.json) — safe configuration shape and category defaults.
 

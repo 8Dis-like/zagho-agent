@@ -1,0 +1,37 @@
+name: zagho-agent
+
+x-agent: &agent
+  image: zagho-agent:local
+  build:
+    context: ..
+  env_file:
+    - ${HABIT_AGENT_ENV_FILE:-/etc/zagho-agent/zagho-agent.env}
+  environment:
+    HABIT_AGENT_CONFIG: /app/config/habit-agent.json
+  volumes:
+    - type: bind
+      source: ${HABIT_AGENT_CONFIG_DIR:-/srv/zagho-agent/config}
+      target: /app/config
+
+services:
+  inbox:
+    <<: *agent
+    restart: unless-stopped
+    command: ["habit-agent", "serve", "--host", "0.0.0.0", "--port", "8787"]
+    ports:
+      - "127.0.0.1:${HABIT_AGENT_PORT:-8787}:8787"
+
+  monitor:
+    <<: *agent
+    restart: unless-stopped
+    command: ["habit-agent", "monitor", "--loop", "--send"]
+
+  sync:
+    <<: *agent
+    profiles: ["jobs"]
+    command: ["habit-agent", "sync"]
+
+  digest:
+    <<: *agent
+    profiles: ["jobs"]
+    command: ["habit-agent", "digest", "--send"]

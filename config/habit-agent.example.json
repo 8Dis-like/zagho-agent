@@ -52,5 +52,12 @@
   },
   "inbox": {
     "shared_secret_env": "HABIT_AGENT_INBOX_SECRET"
+  },
+  "monitor": {
+    "enabled": false,
+    "poll_interval_seconds": 900,
+    "event_debounce_seconds": 20,
+    "event_webhook_enabled": false,
+    "event_verification_token_env": "FEISHU_EVENT_VERIFICATION_TOKEN"
   }
 }

@@ -1,11 +1,23 @@
 import json
 import tempfile
+from http import HTTPStatus
 from pathlib import Path
 from unittest import TestCase
 
 from habit_agent.config import AgentSettings, example_configuration
 from habit_agent.service import HabitAgent
-from habit_agent.web import ingest_payload
+from habit_agent.web import ingest_payload, process_feishu_event
+
+
+class RecordingLprmEventProcessor:
+    file_token = "sheet-token"
+
+    def __init__(self):
+        self.event_ids = []
+
+    def enqueue(self, event_id):
+        self.event_ids.append(event_id)
+        return True
 
 
 class InboxPayloadTests(TestCase):
@@ -38,3 +50,34 @@ class InboxPayloadTests(TestCase):
         activity = ingest_payload(self.agent, {"message": "20m an article #reading on iPad"})
         self.assertEqual(activity.duration_minutes, 20)
         self.assertEqual(activity.device, "iPad")
+
+    def test_feishu_event_endpoint_verifies_and_queues_only_lprm_edits(self):
+        processor = RecordingLprmEventProcessor()
+        status, challenge = process_feishu_event(
+            {"type": "url_verification", "token": "feishu-secret", "challenge": "check-me"},
+            processor=processor,
+            verification_token="feishu-secret",
+        )
+        self.assertEqual(status, HTTPStatus.OK)
+        self.assertEqual(challenge, {"challenge": "check-me"})
+
+        status, event = process_feishu_event(
+            {
+                "token": "feishu-secret",
+                "header": {"event_type": "drive.file.edit_v1", "event_id": "event-1"},
+                "event": {"file_token": "sheet-token", "file_type": "sheet"},
+            },
+            processor=processor,
+            verification_token="feishu-secret",
+        )
+        self.assertEqual(status, HTTPStatus.OK)
+        self.assertEqual(event, {})
+        self.assertEqual(processor.event_ids, ["event-1"])
+
+        status, body = process_feishu_event(
+            {"type": "url_verification", "token": "wrong", "challenge": "nope"},
+            processor=processor,
+            verification_token="feishu-secret",
+        )
+        self.assertEqual(status, HTTPStatus.UNAUTHORIZED)
+        self.assertEqual(body, {"error": "invalid Feishu event token"})

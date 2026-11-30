@@ -1,0 +1,12 @@
+[Unit]
+Description=Sync pending Zagho habit-agent captures to Feishu
+After=zagho-agent-inbox.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/zagho-agent/deploy
+Environment=HABIT_AGENT_CONFIG_DIR=/srv/zagho-agent/config
+Environment=HABIT_AGENT_ENV_FILE=/etc/zagho-agent/zagho-agent.env
+SuccessExitStatus=75
+ExecStart=/usr/bin/flock -n -E 75 /run/zagho-agent-sync.lock /usr/bin/docker compose -f /srv/zagho-agent/deploy/compose.yml --profile jobs run --rm sync
