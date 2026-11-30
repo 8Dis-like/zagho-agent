@@ -11,7 +11,7 @@ import json
 import os
 import re
 import time
-from datetime import date, datetime, tzinfo
+from datetime import date, datetime, timedelta, tzinfo
 from itertools import zip_longest
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 from urllib.error import HTTPError, URLError
@@ -59,10 +59,58 @@ def _cell_text(value: Any) -> str:
 
 
 _DATE_RE = re.compile(r"(\d{4})\D+(\d{1,2})\D+(\d{1,2})")
+_SERIAL_DATE_RE = re.compile(r"^\s*(?P<serial>\d+)(?:\.\d+)?\s*$")
 _HYPERLINK_RE = re.compile(
     r'^\s*=\s*HYPERLINK\("(?P<url>(?:[^"]|"")*)"\s*,\s*"(?P<label>(?:[^"]|"")*)"\)\s*$',
     re.IGNORECASE,
 )
+_FEISHU_DATE_EPOCH = date(1899, 12, 30)
+
+
+def _month_start_for_sheet(sheet: SheetConfig, sheet_id: str) -> Optional[date]:
+    """Return the configured month for a daily-grid tab, if it has one."""
+
+    for month_key, configured_sheet_id in sheet.monthly_sheet_ids.items():
+        if str(configured_sheet_id) != str(sheet_id):
+            continue
+        try:
+            return date.fromisoformat("%s-01" % month_key)
+        except ValueError:
+            return None
+    return None
+
+
+def _parse_daily_grid_date(value: Any, *, fallback_month: Optional[date] = None) -> Optional[date]:
+    """Interpret a Feishu calendar cell without guessing from material text.
+
+    The Sheets value API often exposes a formatted LPRM date as its numeric
+    spreadsheet serial (for example, ``46327`` is 2026-11-01).  Month-scoped
+    tabs can also contain a plain day number such as ``1``.
+    """
+
+    text = _cell_text(value)
+    candidate = _DATE_RE.search(text)
+    if candidate:
+        try:
+            return date(*(int(part) for part in candidate.groups()))
+        except ValueError:
+            return None
+
+    serial_match = _SERIAL_DATE_RE.match(text)
+    if not serial_match:
+        return None
+    serial = int(serial_match.group("serial"))
+    if fallback_month is not None and 1 <= serial <= 31:
+        try:
+            return date(fallback_month.year, fallback_month.month, serial)
+        except ValueError:
+            return None
+    try:
+        # The 1900 spreadsheet calendar convention includes Excel's historic
+        # leap-year adjustment, so this epoch maps 46327 to 2026-11-01.
+        return _FEISHU_DATE_EPOCH + timedelta(days=serial)
+    except OverflowError:
+        return None
 
 
 def _formula_string(value: str) -> str:
@@ -425,16 +473,13 @@ class FeishuDailyGridWriter(FeishuSheetsWriter):
         sheet_id: str,
     ) -> int:
         date_index = column_number(self.sheet.date_column) - first_column
+        fallback_month = _month_start_for_sheet(self.sheet, sheet_id)
         for offset, values in enumerate(matrix):
             if date_index >= len(values):
                 continue
-            candidate = _DATE_RE.search(_cell_text(values[date_index]))
-            if not candidate:
-                continue
-            try:
-                value_day = date(*(int(part) for part in candidate.groups()))
-            except ValueError:
-                continue
+            value_day = _parse_daily_grid_date(
+                values[date_index], fallback_month=fallback_month
+            )
             if value_day == activity_day:
                 return self.sheet.first_data_row + offset
         raise FeishuAPIError(
@@ -561,11 +606,14 @@ class FeishuLprmReader(FeishuSheetsWriter):
         date_index = column_number(self.sheet.date_column) - first_column
         start = column_number(self.sheet.material_start_column)
         end = column_number(self.sheet.material_end_column)
+        fallback_month = _month_start_for_sheet(self.sheet, sheet_id)
         cells: List[LprmCell] = []
         for row_offset, values in enumerate(matrix):
             if date_index >= len(values):
                 continue
-            local_date = self._parse_date(_cell_text(values[date_index]))
+            local_date = self._parse_date(
+                values[date_index], fallback_month=fallback_month
+            )
             if local_date is None:
                 continue
             row_number = self.sheet.first_data_row + row_offset
@@ -619,14 +667,8 @@ class FeishuLprmReader(FeishuSheetsWriter):
         return [list(value) if isinstance(value, list) else [] for value in raw_values], first_column
 
     @staticmethod
-    def _parse_date(value: str) -> Optional[date]:
-        candidate = _DATE_RE.search(value)
-        if not candidate:
-            return None
-        try:
-            return date(*(int(part) for part in candidate.groups()))
-        except ValueError:
-            return None
+    def _parse_date(value: Any, *, fallback_month: Optional[date] = None) -> Optional[date]:
+        return _parse_daily_grid_date(value, fallback_month=fallback_month)
 
     @staticmethod
     def _material_content(value: Any) -> Tuple[str, Optional[str]]:

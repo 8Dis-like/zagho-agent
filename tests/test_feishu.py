@@ -221,6 +221,18 @@ class FeishuDailyGridWriterTests(TestCase):
         self.assertEqual(writer.append(self.row), "sheet-token:november-tab!C1")
         self.assertEqual(writer.writes, [])
 
+    def test_feishu_numeric_date_serial_finds_the_daily_row(self):
+        # Feishu returns 2026-11-01 as this spreadsheet serial in LPRM.
+        writer = InspectableDailyGridWriter(self.config, [["46327", "0", ""]])
+
+        self.assertEqual(writer.append(self.row), "sheet-token:november-tab!C1")
+        self.assertEqual(writer.writes[0][:3], ("november-tab", "C", 1))
+
+    def test_month_scoped_day_number_finds_the_daily_row(self):
+        writer = InspectableDailyGridWriter(self.config, [["1", "0", ""]])
+
+        self.assertEqual(writer.append(self.row), "sheet-token:november-tab!C1")
+
     def test_unmapped_month_and_missing_date_fail_before_writes(self):
         writer = InspectableDailyGridWriter(self.config, [["2026/11/1", "0", ""]])
         december = SheetRow(
@@ -313,6 +325,37 @@ class FeishuLprmReaderTests(TestCase):
         self.assertEqual(snapshot[0].local_date, "2026-11-01")
         self.assertEqual(snapshot[0].source_key, "sheet-token:november-tab!C1")
         self.assertEqual(reader.destination, "feishu_daily_grid:sheet-token")
+
+    def test_reader_interprets_feishu_numeric_date_serials(self):
+        config = SheetConfig(
+            enabled=True,
+            provider="feishu_sheets",
+            api_base_url="https://open.feishu.cn/open-apis",
+            access_token_env="FEISHU_ACCESS_TOKEN",
+            app_id_env="FEISHU_APP_ID",
+            app_secret_env="FEISHU_APP_SECRET",
+            spreadsheet_token="sheet-token",
+            sheet_id="default-tab",
+            header_row=0,
+            first_data_row=1,
+            columns={},
+            layout="daily_grid",
+            monthly_sheet_ids={"2026-11": "november-tab"},
+            date_column="A",
+            count_column="B",
+            material_start_column="C",
+            material_end_column="T",
+            last_data_row=31,
+        )
+        reader = InspectableLprmReader(
+            config,
+            {"november-tab": [["46327", "1", "A paper"]]},
+        )
+
+        snapshot = reader.scan()["november-tab"]
+
+        self.assertEqual(len(snapshot), 1)
+        self.assertEqual(snapshot[0].local_date, "2026-11-01")
 
     def test_reader_uses_the_document_subscription_endpoints(self):
         config = SheetConfig(

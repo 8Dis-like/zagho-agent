@@ -21,4 +21,6 @@ set -a
 . "$env_file"
 set +a
 
-exec /usr/bin/python3 -m habit_agent --config "$config_path" monitor --loop --send
+# ``-u`` keeps health and retry messages visible in the LaunchAgent log while
+# the long-lived worker is running.
+exec /usr/bin/python3 -u -m habit_agent --config "$config_path" monitor --loop --send
