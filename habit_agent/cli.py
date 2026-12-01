@@ -15,6 +15,7 @@ from .adapters import project_activity
 from .config import AgentSettings, example_configuration
 from .domain import Activity
 from .feishu import DryRunSheetWriter, FeishuDailyGridWriter, FeishuLprmReader, FeishuSheetsWriter
+from .memory import current_month, export_monthly_evidence, validate_month
 from .notifications import FeishuWebhookNotifier
 from .service import HabitAgent
 from .web import run_inbox
@@ -87,6 +88,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the periodic reconciliation worker using monitor.poll_interval_seconds",
     )
 
+    memory = subcommands.add_parser(
+        "memory",
+        help="Export privacy-preserving aggregate evidence for long-lived learning",
+    )
+    memory_actions = memory.add_subparsers(dest="memory_command", required=True)
+    memory_export = memory_actions.add_parser(
+        "export",
+        help="Write one deterministic, aggregate-only monthly evidence file",
+    )
+    memory_export.add_argument(
+        "--month",
+        help="Local calendar month in YYYY-MM; defaults to the configured current month",
+    )
+    memory_export.add_argument(
+        "--output-dir",
+        default="memory",
+        help="Working-directory-relative directory for evidence files (default: memory)",
+    )
+    memory_export.add_argument(
+        "--check",
+        action="store_true",
+        help="Report whether the export would change without writing it",
+    )
+
     serve = subcommands.add_parser("serve", help="Start the authenticated mobile/automation inbox")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", default=8787, type=int)
@@ -109,6 +134,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             return _sync(agent, args)
         if args.command == "monitor":
             return _monitor(agent, args)
+        if args.command == "memory":
+            return _memory(agent, args)
         if args.command == "serve":
             run_inbox(agent, args.host, args.port)
             return 0
@@ -214,6 +241,36 @@ def _sync(agent: HabitAgent, args: argparse.Namespace) -> int:
     result = agent.sync_sheet(FeishuSheetsWriter(agent.settings.sheet))
     print("Synced %s activit%s; %s pending." % (result.delivered, "y" if result.delivered == 1 else "ies", result.pending))
     return 0
+
+
+def _memory(agent: HabitAgent, args: argparse.Namespace) -> int:
+    if args.memory_command != "export":
+        raise AssertionError("unhandled memory command")
+    month = validate_month(args.month) if args.month else current_month(agent.timezone)
+    output_dir = Path(args.output_dir)
+    if not output_dir.is_absolute():
+        output_dir = Path.cwd() / output_dir
+    result = export_monthly_evidence(
+        agent.store,
+        timezone=agent.timezone,
+        timezone_name=agent.settings.timezone,
+        month=month,
+        output_dir=output_dir,
+        write=not args.check,
+    )
+    print(
+        json.dumps(
+            {
+                "changed": result.changed,
+                "files": [str(result.path)],
+                "activities": result.activity_count,
+                "lprm_observations": result.lprm_observations,
+                "privacy": "aggregate_only",
+            },
+            ensure_ascii=False,
+        )
+    )
+    return 1 if args.check and result.changed else 0
 
 
 def _monitor(agent: HabitAgent, args: argparse.Namespace) -> int:

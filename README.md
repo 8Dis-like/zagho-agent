@@ -44,6 +44,8 @@ The coloured cells belong to the **daily count in column B**, not to a material 
 - A Feishu custom-bot webhook path for elegant outbound daily updates.
 - An LPRM observer that baselines the daily grid, detects later direct edits,
   and keeps manual sheet observations separate from timed activities.
+- A deterministic, aggregate-only Markdown exporter that gives a Cloud agent
+  durable evidence without committing the private SQLite ledger.
 - Tests, Docker scaffolding, and CI to keep the small core dependable as the system grows.
 
 ## Start locally
@@ -210,6 +212,45 @@ The sensible progression is:
 4. **Feishu chat:** an application-bot adapter that turns messages such as `log 30m …` into the same activity objects.
 5. **AI assistance:** smarter classification, extraction, reflection, and nudges without changing the ledger or daily-grid contract.
 
+## Codex Cloud: durable reflection, not the collector
+
+Codex Cloud makes reflection available from web, desktop, and mobile even while
+this Mac sleeps. It is not the always-on collector: a Cloud workspace is
+short-lived, cannot observe device activity, and should not hold the only copy
+of your habit history. This project therefore treats Git-backed Markdown as
+the Cloud hand-off and keeps the raw SQLite ledger on the collector.
+
+Export aggregate-only evidence locally with:
+
+```bash
+python3 -m habit_agent --config config/habit-agent.json memory export
+```
+
+The result is `memory/evidence/YYYY-MM.md`. It includes totals by local day,
+week, category, device, and hour, plus LPRM material-count observations. It
+never includes titles, URLs, notes, IDs, Feishu cell locations, or credentials;
+and it never turns an LPRM observation into a guessed duration.
+
+To create the initial private Cloud environment:
+
+1. Start a new Codex task, choose **Work in → Cloud → Create environment**,
+   select the private `8Dis-like/zagho-agent` repository, and publish it.
+2. Do not add Feishu credentials or broad network access yet. The local monitor
+   remains the sole Feishu reader.
+3. In the Cloud task, use the brief in
+   [`memory/CLOUD_REFLECTION.md`](memory/CLOUD_REFLECTION.md). It instructs the
+   task to read a bounded set of aggregate evidence and update only
+   `memory/HLENS.md`.
+4. If your plan offers scheduled Cloud tasks, schedule a weekly reflection.
+   The task can start fresh because `memory/` and Git preserve its useful
+   learning between runs.
+
+The policy in [`memory/LEARNING_POLICY.md`](memory/LEARNING_POLICY.md) keeps
+routine exports model-free, limits each reflection's input and output, and
+makes explicit feedback the only source of durable behavioural preferences.
+For a six-hour local exporter that commits only aggregate evidence, see
+[deploy/macos/README.md](deploy/macos/README.md).
+
 ## Deploy thoughtfully
 
 The included `Dockerfile` starts the authenticated inbox on port 8787. A GitHub repository alone does not run a persistent agent: choose a host that supports a durable volume, scheduled commands, environment secrets, and HTTPS.
@@ -250,6 +291,8 @@ itself is not a runtime.
 
 - [habit_agent/domain.py](habit_agent/domain.py) — stable activity and summary data model.
 - [habit_agent/store.py](habit_agent/store.py) — local SQLite ledger, delivery receipts, and LPRM observations.
+- [habit_agent/memory.py](habit_agent/memory.py) — deterministic aggregate-only
+  evidence for durable Cloud reflection.
 - [habit_agent/feishu.py](habit_agent/feishu.py) — Feishu Sheet reader/writer and document-event subscription client.
 - [habit_agent/web.py](habit_agent/web.py) — authenticated intake and Feishu event endpoints.
 - [habit_agent/service.py](habit_agent/service.py) — orchestration shared by every adapter.

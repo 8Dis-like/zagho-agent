@@ -78,3 +78,38 @@ sleeps or is shut down, it cannot observe edits. The next successful poll
 reconciles the durable SQLite ledger; edits that are created and then reverted
 entirely between polls cannot be seen. For near-real-time event wakeups even
 while this Mac is unavailable, use the VPS bundle in `deploy/README.md`.
+
+## Export durable Cloud memory
+
+The optional second LaunchAgent exports aggregate-only evidence to the private
+GitHub repository every six hours. It does **not** copy the SQLite ledger,
+material titles, URLs, or Feishu credentials. A Cloud reflection can then read
+the compact Markdown after its own seven-day workspace state expires.
+
+Before installing it, make sure the repository is clean and already pushed to
+`origin/main`; the job deliberately refuses to operate otherwise so it cannot
+stage or push development work. Install it with:
+
+```bash
+cp deploy/macos/com.zagho.habit-agent.memory.plist \
+  "$HOME/Library/LaunchAgents/com.zagho.habit-agent.memory.plist"
+launchctl bootout "gui/$(id -u)"/com.zagho.habit-agent.memory 2>/dev/null || true
+launchctl bootstrap "gui/$(id -u)" \
+  "$HOME/Library/LaunchAgents/com.zagho.habit-agent.memory.plist"
+launchctl kickstart -k "gui/$(id -u)"/com.zagho.habit-agent.memory
+```
+
+It writes `memory/evidence/YYYY-MM.md`, commits only that path when it changes,
+and pushes the commit. Inspect the job with:
+
+```bash
+launchctl print "gui/$(id -u)"/com.zagho.habit-agent.memory
+tail -f config/.data/memory.out.log
+tail -f config/.data/memory.err.log
+```
+
+To stop it:
+
+```bash
+launchctl bootout "gui/$(id -u)"/com.zagho.habit-agent.memory
+```

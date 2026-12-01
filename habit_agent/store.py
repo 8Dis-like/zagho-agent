@@ -640,6 +640,50 @@ class ActivityStore:
             by_device=totals(device_minutes),
         )
 
+    def active_lprm_observation_counts(self, month: str) -> List[tuple[str, int]]:
+        """Return aggregate active LPRM-cell counts by local day.
+
+        This intentionally exposes neither the material text nor its URL.  It
+        is used by the durable Markdown evidence exporter, where an LPRM cell
+        remains an observation rather than a timed activity.
+        """
+
+        with self._lock:
+            rows = self._connection.execute(
+                """
+                SELECT local_date, COUNT(*) AS observation_count
+                FROM lprm_cells
+                WHERE state = 'active' AND local_date LIKE ?
+                GROUP BY local_date
+                ORDER BY local_date ASC
+                """,
+                (month + "-%",),
+            ).fetchall()
+        return [(str(row["local_date"]), int(row["observation_count"])) for row in rows]
+
+    def lprm_change_counts(self, month: str) -> dict[str, int]:
+        """Return aggregate reconciliation changes recorded during a month."""
+
+        with self._lock:
+            row = self._connection.execute(
+                """
+                SELECT
+                    COALESCE(SUM(added), 0) AS added,
+                    COALESCE(SUM(updated), 0) AS updated,
+                    COALESCE(SUM(removed), 0) AS removed,
+                    COALESCE(SUM(conflicts), 0) AS conflicts
+                FROM lprm_notification_outbox
+                WHERE observed_at LIKE ?
+                """,
+                (month + "-%",),
+            ).fetchone()
+        return {
+            "added": int(row["added"]),
+            "updated": int(row["updated"]),
+            "removed": int(row["removed"]),
+            "conflicts": int(row["conflicts"]),
+        }
+
     def close(self) -> None:
         with self._lock:
             self._connection.close()
