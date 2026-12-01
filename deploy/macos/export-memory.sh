@@ -34,11 +34,22 @@ fi
 
 /usr/bin/python3 -m habit_agent --config "$config_path" memory export --output-dir memory
 
-if /usr/bin/git diff --quiet -- memory/evidence; then
+# ``git diff`` deliberately ignores untracked files, while the first export of
+# a month necessarily creates one.  The directory is exporter-owned; still
+# refuse anything that is not the expected YYYY-MM Markdown shape before
+# staging it.
+if /usr/bin/git ls-files --others --exclude-standard -- memory/evidence \
+  | /usr/bin/grep -E -v '^memory/evidence/[0-9][0-9][0-9][0-9]-[0-9][0-9]\.md$' \
+  | /usr/bin/grep -q .; then
+  echo "$log_prefix: unexpected untracked file in memory/evidence; leaving it untouched" >&2
+  exit 75
+fi
+
+/usr/bin/git add -- memory/evidence
+if /usr/bin/git diff --cached --quiet -- memory/evidence; then
   echo "$log_prefix: aggregate evidence is already current"
   exit 0
 fi
 
-/usr/bin/git add -- memory/evidence
 /usr/bin/git commit -m "chore(memory): export aggregate evidence"
 /usr/bin/git push origin main
