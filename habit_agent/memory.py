@@ -66,6 +66,21 @@ def current_month(timezone: ZoneInfo) -> str:
     return datetime.now(timezone).strftime("%Y-%m")
 
 
+def known_months(store: ActivityStore, timezone: ZoneInfo, *, include: str = "") -> tuple[str, ...]:
+    """Return every local month that has aggregate source evidence.
+
+    Exporting all known months lets a scheduled job correct a prior month when
+    a late activity is logged or an older LPRM cell is reconciled.  The method
+    returns month labels only; it does not expose activity or cell content.
+    """
+
+    months = set(store.lprm_observation_months())
+    months.update(activity.occurred_at.astimezone(timezone).strftime("%Y-%m") for activity in store.all())
+    if include:
+        months.add(validate_month(include))
+    return tuple(sorted(month for month in months if _MONTH_PATTERN.fullmatch(month)))
+
+
 def export_monthly_evidence(
     store: ActivityStore,
     *,

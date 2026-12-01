@@ -226,6 +226,9 @@ Export aggregate-only evidence locally with:
 python3 -m habit_agent --config config/habit-agent.json memory export
 ```
 
+Use `memory export --all` in a scheduler to refresh prior months too when a
+late entry or a historical LPRM edit changes their aggregate evidence.
+
 The result is `memory/evidence/YYYY-MM.md`. It includes totals by local day,
 week, category, device, and hour, plus LPRM material-count observations. It
 never includes titles, URLs, notes, IDs, Feishu cell locations, or credentials;

@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 from habit_agent.config import AgentSettings, example_configuration
 from habit_agent.domain import Activity, LprmCell
-from habit_agent.memory import export_monthly_evidence, validate_month
+from habit_agent.memory import export_monthly_evidence, known_months, validate_month
 from habit_agent.store import ActivityStore
 
 
@@ -139,3 +139,36 @@ class DurableMemoryTests(TestCase):
             validate_month("2026-13")
         with self.assertRaisesRegex(ValueError, "YYYY-MM"):
             validate_month("2026-1")
+
+    def test_known_months_includes_lprm_activity_and_requested_current_month(self):
+        self.store.add(
+            Activity(
+                event_id="december",
+                occurred_at=datetime(2026, 12, 2, 8, 0, tzinfo=self.timezone),
+                duration_minutes=10,
+                title="Private title",
+                category="reading",
+                device="MacBook",
+            )
+        )
+        self.store.reconcile_lprm_cells(
+            source="private-lprm",
+            sheet_id="november",
+            cells=(
+                LprmCell(
+                    source_key="private-lprm:november!C15",
+                    sheet_id="november",
+                    cell="C15",
+                    local_date="2026-11-15",
+                    display_text="Private LPRM title",
+                    content_hash="private-hash",
+                ),
+            ),
+            destination="fake-sheet",
+            observed_at=datetime(2026, 11, 15, 23, 0, tzinfo=self.timezone),
+        )
+
+        self.assertEqual(
+            known_months(self.store, self.timezone, include="2027-01"),
+            ("2026-11", "2026-12", "2027-01"),
+        )

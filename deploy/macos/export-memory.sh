@@ -32,7 +32,7 @@ if [ "$local_head" != "$remote_head" ]; then
   exit 75
 fi
 
-/usr/bin/python3 -m habit_agent --config "$config_path" memory export --output-dir memory
+/usr/bin/python3 -m habit_agent --config "$config_path" memory export --all --output-dir memory
 
 # ``git diff`` deliberately ignores untracked files, while the first export of
 # a month necessarily creates one.  The directory is exporter-owned; still

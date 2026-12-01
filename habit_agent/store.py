@@ -661,6 +661,20 @@ class ActivityStore:
             ).fetchall()
         return [(str(row["local_date"]), int(row["observation_count"])) for row in rows]
 
+    def lprm_observation_months(self) -> List[str]:
+        """Return month labels for every retained LPRM observation, without text."""
+
+        with self._lock:
+            rows = self._connection.execute(
+                """
+                SELECT DISTINCT substr(local_date, 1, 7) AS month
+                FROM lprm_cells
+                WHERE length(local_date) >= 7
+                ORDER BY month ASC
+                """
+            ).fetchall()
+        return [str(row["month"]) for row in rows]
+
     def lprm_change_counts(self, month: str) -> dict[str, int]:
         """Return aggregate reconciliation changes recorded during a month."""
 

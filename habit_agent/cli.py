@@ -15,7 +15,7 @@ from .adapters import project_activity
 from .config import AgentSettings, example_configuration
 from .domain import Activity
 from .feishu import DryRunSheetWriter, FeishuDailyGridWriter, FeishuLprmReader, FeishuSheetsWriter
-from .memory import current_month, export_monthly_evidence, validate_month
+from .memory import current_month, export_monthly_evidence, known_months, validate_month
 from .notifications import FeishuWebhookNotifier
 from .service import HabitAgent
 from .web import run_inbox
@@ -100,6 +100,11 @@ def build_parser() -> argparse.ArgumentParser:
     memory_export.add_argument(
         "--month",
         help="Local calendar month in YYYY-MM; defaults to the configured current month",
+    )
+    memory_export.add_argument(
+        "--all",
+        action="store_true",
+        help="Export every month with retained aggregate evidence, plus the current month",
     )
     memory_export.add_argument(
         "--output-dir",
@@ -246,31 +251,42 @@ def _sync(agent: HabitAgent, args: argparse.Namespace) -> int:
 def _memory(agent: HabitAgent, args: argparse.Namespace) -> int:
     if args.memory_command != "export":
         raise AssertionError("unhandled memory command")
-    month = validate_month(args.month) if args.month else current_month(agent.timezone)
+    if args.month and args.all:
+        raise ValueError("Use either --month or --all, not both.")
+    current = current_month(agent.timezone)
+    months = (
+        known_months(agent.store, agent.timezone, include=current)
+        if args.all
+        else (validate_month(args.month) if args.month else current,)
+    )
     output_dir = Path(args.output_dir)
     if not output_dir.is_absolute():
         output_dir = Path.cwd() / output_dir
-    result = export_monthly_evidence(
-        agent.store,
-        timezone=agent.timezone,
-        timezone_name=agent.settings.timezone,
-        month=month,
-        output_dir=output_dir,
-        write=not args.check,
+    results = tuple(
+        export_monthly_evidence(
+            agent.store,
+            timezone=agent.timezone,
+            timezone_name=agent.settings.timezone,
+            month=month,
+            output_dir=output_dir,
+            write=not args.check,
+        )
+        for month in months
     )
     print(
         json.dumps(
             {
-                "changed": result.changed,
-                "files": [str(result.path)],
-                "activities": result.activity_count,
-                "lprm_observations": result.lprm_observations,
+                "changed": any(result.changed for result in results),
+                "files": [str(result.path) for result in results],
+                "months": [result.month for result in results],
+                "activities": sum(result.activity_count for result in results),
+                "lprm_observations": sum(result.lprm_observations for result in results),
                 "privacy": "aggregate_only",
             },
             ensure_ascii=False,
         )
     )
-    return 1 if args.check and result.changed else 0
+    return 1 if args.check and any(result.changed for result in results) else 0
 
 
 def _monitor(agent: HabitAgent, args: argparse.Namespace) -> int:

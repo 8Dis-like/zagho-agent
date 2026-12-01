@@ -44,6 +44,12 @@ Check whether an export would change without writing it:
 python3 -m habit_agent --config config/habit-agent.json memory export --check
 ```
 
+Refresh every retained month (useful for late logs and historical sheet edits):
+
+```bash
+python3 -m habit_agent --config config/habit-agent.json memory export --all
+```
+
 The command prints machine-readable counts and rewrites only when the rendered
 aggregate facts change. It does not call an AI model or Feishu, so routine
 exports cost no Cloud tokens.
