@@ -200,6 +200,12 @@ errors with backoff. The app identity needs owner/administrator authority to
 create the document subscription; see the [Feishu event reference](https://open.feishu.cn/document/server-docs/docs/drive-v1/event/list/file-edited)
 and [subscription API](https://open.feishu.cn/document/server-docs/docs/drive-v1/event/subscribe).
 
+The monitor's stdout log is an operational diagnostic, not habit evidence. A
+weekly HLens check-in can clear its completed window only after preparing the
+report, while retaining the SQLite ledger and aggregate-memory export. See the
+[macOS monitor guide](deploy/macos/README.md#weekly-monitor-log-housekeeping)
+for the guarded command.
+
 ## Device boundaries and the roadmap
 
 “Any device signed into my Feishu account” is a good product goal, but a Feishu login does not expose device-wide browser history, screen time, or app activity to an app. The agent therefore begins with transparent, opted-in capture and uses the device label you supply (`MacBook`, `iPad`, or `iPhone`).
@@ -296,6 +302,8 @@ itself is not a runtime.
 - [habit_agent/store.py](habit_agent/store.py) — local SQLite ledger, delivery receipts, and LPRM observations.
 - [habit_agent/memory.py](habit_agent/memory.py) — deterministic aggregate-only
   evidence for durable Cloud reflection.
+- [habit_agent/maintenance.py](habit_agent/maintenance.py) — narrow diagnostic
+  upkeep that never alters the habit ledger.
 - [habit_agent/feishu.py](habit_agent/feishu.py) — Feishu Sheet reader/writer and document-event subscription client.
 - [habit_agent/web.py](habit_agent/web.py) — authenticated intake and Feishu event endpoints.
 - [habit_agent/service.py](habit_agent/service.py) — orchestration shared by every adapter.

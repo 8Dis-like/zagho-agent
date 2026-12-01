@@ -73,6 +73,24 @@ To stop it, run:
 launchctl bootout "gui/$(id -u)"/com.zagho.habit-agent.monitor
 ```
 
+### Weekly monitor-log housekeeping
+
+`monitor.out.log` is a diagnostic window, not the habit ledger. The weekly
+HLens check-in reads the durable SQLite-backed habit snapshot first, then may
+run the following narrow maintenance command after its report is prepared:
+
+```bash
+/usr/bin/python3 -m habit_agent \
+  --config /Users/zagho/Dots/config/habit-agent.json \
+  maintenance clear-monitor-output --after-hlens-check-in
+```
+
+It truncates only `config/.data/monitor.out.log` **in place**, preserving the
+open stdout file descriptor of the long-running LaunchAgent. It never removes
+or rewrites the SQLite ledger, Feishu configuration, Git history, or
+`monitor.err.log`. The command prints a small JSON receipt with the number of
+diagnostic bytes cleared.
+
 The Mac must be powered, online, awake, and normally logged in. While it
 sleeps or is shut down, it cannot observe edits. The next successful poll
 reconciles the durable SQLite ledger; edits that are created and then reverted

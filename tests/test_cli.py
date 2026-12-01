@@ -1,11 +1,13 @@
 import argparse
+import contextlib
+import io
 import json
 import tempfile
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
-from habit_agent.cli import _monitor
+from habit_agent.cli import _monitor, main
 from habit_agent.config import AgentSettings, example_configuration
 from habit_agent.service import HabitAgent
 
@@ -44,3 +46,55 @@ class MonitorCliTests(TestCase):
         with patch("habit_agent.cli.FeishuLprmReader", UnsubscribedReader):
             with self.assertRaisesRegex(RuntimeError, "not subscribed"):
                 _monitor(self.agent, args)
+
+
+class MaintenanceCliTests(TestCase):
+    def test_clear_monitor_output_requires_the_post_check_in_guard(self):
+        with tempfile.TemporaryDirectory() as raw_tempdir:
+            root = Path(raw_tempdir)
+            payload = example_configuration()
+            config_path = root / "habit-agent.json"
+            config_path.write_text(json.dumps(payload), encoding="utf-8")
+            data_dir = root / ".data"
+            data_dir.mkdir()
+            log_path = data_dir / "monitor.out.log"
+            log_path.write_text("old monitor output\n", encoding="utf-8")
+
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                result = main([
+                    "--config",
+                    str(config_path),
+                    "maintenance",
+                    "clear-monitor-output",
+                ])
+            self.assertEqual(result, 2)
+            self.assertIn("--after-hlens-check-in", stderr.getvalue())
+            self.assertEqual(log_path.read_text(encoding="utf-8"), "old monitor output\n")
+
+    def test_clear_monitor_output_reports_its_narrow_scope(self):
+        with tempfile.TemporaryDirectory() as raw_tempdir:
+            root = Path(raw_tempdir)
+            payload = example_configuration()
+            config_path = root / "habit-agent.json"
+            config_path.write_text(json.dumps(payload), encoding="utf-8")
+            data_dir = root / ".data"
+            data_dir.mkdir()
+            log_path = data_dir / "monitor.out.log"
+            log_path.write_text("old monitor output\n", encoding="utf-8")
+
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                result = main([
+                    "--config",
+                    str(config_path),
+                    "maintenance",
+                    "clear-monitor-output",
+                    "--after-hlens-check-in",
+                ])
+
+            self.assertEqual(result, 0)
+            self.assertEqual(log_path.read_text(encoding="utf-8"), "")
+            report = json.loads(stdout.getvalue())
+            self.assertEqual(report["scope"], "diagnostic_stdout_only")
+            self.assertEqual(report["status"], "cleared")

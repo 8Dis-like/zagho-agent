@@ -15,6 +15,7 @@ from .adapters import project_activity
 from .config import AgentSettings, example_configuration
 from .domain import Activity
 from .feishu import DryRunSheetWriter, FeishuDailyGridWriter, FeishuLprmReader, FeishuSheetsWriter
+from .maintenance import clear_monitor_output_log
 from .memory import current_month, export_monthly_evidence, known_months, validate_month
 from .notifications import FeishuWebhookNotifier
 from .service import HabitAgent
@@ -117,6 +118,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="Report whether the export would change without writing it",
     )
 
+    maintenance = subcommands.add_parser(
+        "maintenance",
+        help="Perform narrowly scoped local upkeep without touching the habit ledger",
+    )
+    maintenance_actions = maintenance.add_subparsers(dest="maintenance_command", required=True)
+    clear_monitor_output = maintenance_actions.add_parser(
+        "clear-monitor-output",
+        help="Clear the completed monitor stdout window in place",
+    )
+    clear_monitor_output.add_argument(
+        "--after-hlens-check-in",
+        action="store_true",
+        help="Required acknowledgement that the weekly HLens report has already been prepared",
+    )
+
     serve = subcommands.add_parser("serve", help="Start the authenticated mobile/automation inbox")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", default=8787, type=int)
@@ -130,6 +146,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         return _init_config(config_path, args.force)
     try:
         settings = AgentSettings.load(config_path)
+        if args.command == "maintenance":
+            return _maintenance(settings, args)
         agent = HabitAgent(settings)
         if args.command == "log":
             return _log(agent, args)
@@ -287,6 +305,28 @@ def _memory(agent: HabitAgent, args: argparse.Namespace) -> int:
         )
     )
     return 1 if args.check and any(result.changed for result in results) else 0
+
+
+def _maintenance(settings: AgentSettings, args: argparse.Namespace) -> int:
+    if args.maintenance_command != "clear-monitor-output":
+        raise AssertionError("unhandled maintenance command")
+    if not args.after_hlens_check_in:
+        raise ValueError("Use --after-hlens-check-in only after the weekly HLens report is prepared.")
+
+    result = clear_monitor_output_log(settings.config_path.parent / ".data")
+    print(
+        json.dumps(
+            {
+                "operation": "clear_monitor_output",
+                "status": "cleared" if result.existed else "absent",
+                "path": str(result.path),
+                "previous_bytes": result.previous_bytes,
+                "scope": "diagnostic_stdout_only",
+            },
+            ensure_ascii=False,
+        )
+    )
+    return 0
 
 
 def _monitor(agent: HabitAgent, args: argparse.Namespace) -> int:
