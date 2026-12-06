@@ -21,6 +21,7 @@ from .domain import (
     CategoryTotal,
     DailySummary,
     LprmCell,
+    LprmLinkEnrichmentSummary,
     LprmMonitorResult,
     LprmNotification,
 )
@@ -121,6 +122,32 @@ class ActivityStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_lprm_notifications_pending
                     ON lprm_notification_outbox(delivered_at, notification_id);
+                CREATE TABLE IF NOT EXISTS lprm_link_enrichments (
+                    source_key TEXT NOT NULL REFERENCES lprm_cells(source_key) ON DELETE CASCADE,
+                    content_hash TEXT NOT NULL,
+                    classifier_version TEXT NOT NULL,
+                    url_hash TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('classified', 'unknown', 'blocked', 'failed')),
+                    resource_type TEXT,
+                    color TEXT,
+                    confidence TEXT NOT NULL CHECK (confidence IN ('high', 'medium', 'low', 'none')),
+                    method TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 1,
+                    attempted_at TEXT NOT NULL,
+                    completed_at TEXT,
+                    next_retry_at TEXT,
+                    expires_at TEXT NOT NULL,
+                    failure_code TEXT,
+                    PRIMARY KEY (source_key, content_hash, classifier_version)
+                );
+                CREATE INDEX IF NOT EXISTS idx_lprm_enrichments_status
+                    ON lprm_link_enrichments(status, next_retry_at, expires_at);
+                CREATE TABLE IF NOT EXISTS lprm_link_enrichment_attempts (
+                    attempt_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    attempted_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_lprm_enrichment_attempts_at
+                    ON lprm_link_enrichment_attempts(attempted_at);
                 CREATE TABLE IF NOT EXISTS remote_operation_locks (
                     lock_name TEXT PRIMARY KEY,
                     holder TEXT NOT NULL,
@@ -521,6 +548,21 @@ class ActivityStore:
 
                 was_agent_owned = prior["origin"] == "agent"
                 content_changed = str(prior["content_hash"]) != cell.content_hash
+                prior_display_text = str(prior["display_text"])
+                legacy_rich_text_serialization = (
+                    prior_display_text.lstrip().startswith("[{")
+                    and "'text':" in prior_display_text
+                    and ("'link':" in prior_display_text or "'url':" in prior_display_text)
+                )
+                link_metadata_recovered = bool(
+                    content_changed
+                    and not str(prior["url"] or "").strip()
+                    and cell.url
+                    and (
+                        prior_display_text == cell.display_text
+                        or legacy_rich_text_serialization
+                    )
+                )
                 was_removed = str(prior["state"]) in {"removed", "conflict_removed"}
                 origin = "agent" if known_agent_event or was_agent_owned else "manual"
                 activity_event_id = known_agent_event or prior["activity_event_id"]
@@ -540,9 +582,23 @@ class ActivityStore:
                     # Keep a manual edit/delete of an agent-owned cell visible
                     # until a future explicit resolution workflow exists.
                     next_state = "conflict"
+                elif link_metadata_recovered:
+                    # A reader upgrade can recover a previously invisible
+                    # hyperlink while the visible material label is unchanged.
+                    # Store the new private metadata without reporting a
+                    # flood of false manual edits to the user.
+                    pass
                 elif content_changed or was_removed:
                     if not is_baseline:
                         counts["updated"] += 1
+
+                if content_changed or next_state != "active":
+                    # A derived label belongs to exactly one observed content
+                    # fingerprint.  Never let an edit or conflict inherit it.
+                    self._connection.execute(
+                        "DELETE FROM lprm_link_enrichments WHERE source_key = ?",
+                        (source_key,),
+                    )
 
                 self._connection.execute(
                     """
@@ -578,6 +634,10 @@ class ActivityStore:
                     WHERE source_key = ?
                     """,
                     (next_state, observed_text, source_key),
+                )
+                self._connection.execute(
+                    "DELETE FROM lprm_link_enrichments WHERE source_key = ?",
+                    (source_key,),
                 )
                 if is_baseline:
                     continue
@@ -617,6 +677,259 @@ class ActivityStore:
                 )
 
         return result
+
+    def pending_lprm_link_enrichments(
+        self,
+        *,
+        classifier_version: str,
+        now: datetime,
+        limit: int,
+        month: Optional[str] = None,
+    ) -> List[LprmCell]:
+        """Return private active cells whose derived link label needs a refresh.
+
+        No enrichment result exposes a title, URL, or page text outside this
+        local SQLite process.  A retry is allowed only after its stored delay,
+        and a result naturally becomes eligible again after its retention TTL.
+        """
+
+        if limit < 1:
+            return []
+        clauses = [
+            "c.state = 'active'",
+            "c.url IS NOT NULL",
+            "trim(c.url) <> ''",
+            "(e.source_key IS NULL OR e.expires_at <= ? OR (e.status = 'failed' AND e.next_retry_at <= ?))",
+        ]
+        values: List[object] = [classifier_version, now.isoformat(), now.isoformat()]
+        if month:
+            clauses.append("c.local_date LIKE ?")
+            values.append(month + "-%")
+        values.append(limit)
+        query = """
+            SELECT c.*
+            FROM lprm_cells c
+            LEFT JOIN lprm_link_enrichments e
+                ON e.source_key = c.source_key
+               AND e.content_hash = c.content_hash
+               AND e.classifier_version = ?
+            WHERE %s
+            ORDER BY c.last_seen_at ASC, c.source_key ASC
+            LIMIT ?
+        """ % " AND ".join(clauses)
+        with self._lock:
+            rows = self._connection.execute(query, values).fetchall()
+        return [
+            LprmCell(
+                source_key=str(row["source_key"]),
+                sheet_id=str(row["sheet_id"]),
+                cell=str(row["cell"]),
+                local_date=str(row["local_date"]),
+                display_text=str(row["display_text"]),
+                url=str(row["url"]),
+                content_hash=str(row["content_hash"]),
+            )
+            for row in rows
+        ]
+
+    def pending_lprm_link_enrichment_count(
+        self,
+        *,
+        classifier_version: str,
+        now: datetime,
+        month: Optional[str] = None,
+    ) -> int:
+        """Count candidates without reading their private material content."""
+
+        clauses = [
+            "c.state = 'active'",
+            "c.url IS NOT NULL",
+            "trim(c.url) <> ''",
+            "(e.source_key IS NULL OR e.expires_at <= ? OR (e.status = 'failed' AND e.next_retry_at <= ?))",
+        ]
+        values: List[object] = [classifier_version, now.isoformat(), now.isoformat()]
+        if month:
+            clauses.append("c.local_date LIKE ?")
+            values.append(month + "-%")
+        query = """
+            SELECT COUNT(*) AS candidate_count
+            FROM lprm_cells c
+            LEFT JOIN lprm_link_enrichments e
+                ON e.source_key = c.source_key
+               AND e.content_hash = c.content_hash
+               AND e.classifier_version = ?
+            WHERE %s
+        """ % " AND ".join(clauses)
+        with self._lock:
+            row = self._connection.execute(query, values).fetchone()
+        return int(row["candidate_count"])
+
+    def lprm_link_enrichment_attempts_since(self, since: datetime) -> int:
+        """Return a privacy-neutral rate-limit counter for enrichment requests."""
+
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT COUNT(*) AS attempt_count FROM lprm_link_enrichment_attempts WHERE attempted_at >= ?",
+                (since.isoformat(),),
+            ).fetchone()
+        return int(row["attempt_count"])
+
+    def record_lprm_link_enrichment(
+        self,
+        *,
+        cell: LprmCell,
+        classifier_version: str,
+        status: str,
+        resource_type: Optional[str],
+        color: Optional[str],
+        confidence: str,
+        method: str,
+        attempted_at: datetime,
+        retention_days: int,
+        retry_delay_seconds: int,
+        failure_code: Optional[str] = None,
+    ) -> None:
+        """Persist only an aggregate-friendly local label, never fetched text."""
+
+        allowed_statuses = {"classified", "unknown", "blocked", "failed"}
+        allowed_confidence = {"high", "medium", "low", "none"}
+        if status not in allowed_statuses:
+            raise ValueError("Unknown enrichment status: %s" % status)
+        if confidence not in allowed_confidence:
+            raise ValueError("Unknown enrichment confidence: %s" % confidence)
+        if retention_days < 1 or retry_delay_seconds < 1:
+            raise ValueError("Enrichment retention and retry delay must be positive")
+        if status == "classified" and not resource_type:
+            raise ValueError("A classified enrichment needs a resource type")
+        if status != "classified" and resource_type:
+            raise ValueError("Only classified enrichments may carry a resource type")
+        attempted_text = attempted_at.isoformat()
+        expires_at = (attempted_at + timedelta(days=retention_days)).isoformat()
+        next_retry_at = (
+            (attempted_at + timedelta(seconds=retry_delay_seconds)).isoformat()
+            if status == "failed"
+            else None
+        )
+        completed_at = attempted_text if status != "failed" else None
+        url_hash = hashlib.sha256(str(cell.url or "").encode("utf-8")).hexdigest()
+        safe_failure = (failure_code or "")[:80] or None
+
+        with self._lock, self._connection:
+            self._connection.execute(
+                """
+                INSERT INTO lprm_link_enrichments(
+                    source_key, content_hash, classifier_version, url_hash, status,
+                    resource_type, color, confidence, method, attempts, attempted_at,
+                    completed_at, next_retry_at, expires_at, failure_code
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+                ON CONFLICT(source_key, content_hash, classifier_version) DO UPDATE SET
+                    url_hash = excluded.url_hash,
+                    status = excluded.status,
+                    resource_type = excluded.resource_type,
+                    color = excluded.color,
+                    confidence = excluded.confidence,
+                    method = excluded.method,
+                    attempts = lprm_link_enrichments.attempts + 1,
+                    attempted_at = excluded.attempted_at,
+                    completed_at = excluded.completed_at,
+                    next_retry_at = excluded.next_retry_at,
+                    expires_at = excluded.expires_at,
+                    failure_code = excluded.failure_code
+                """,
+                (
+                    cell.source_key,
+                    cell.content_hash,
+                    classifier_version,
+                    url_hash,
+                    status,
+                    resource_type,
+                    color,
+                    confidence,
+                    method[:80],
+                    attempted_text,
+                    completed_at,
+                    next_retry_at,
+                    expires_at,
+                    safe_failure,
+                ),
+            )
+            self._connection.execute(
+                "INSERT INTO lprm_link_enrichment_attempts(attempted_at) VALUES (?)",
+                (attempted_text,),
+            )
+            self._connection.execute(
+                "DELETE FROM lprm_link_enrichment_attempts WHERE attempted_at < ?",
+                ((attempted_at - timedelta(days=2)).isoformat(),),
+            )
+
+    def lprm_link_enrichment_summary(
+        self,
+        *,
+        classifier_version: str,
+        now: datetime,
+        month: Optional[str] = None,
+    ) -> List[LprmLinkEnrichmentSummary]:
+        """Return only aggregate, local classification counts for active cells."""
+
+        clauses = [
+            "c.state = 'active'",
+            "e.classifier_version = ?",
+            "e.content_hash = c.content_hash",
+            "e.expires_at > ?",
+        ]
+        values: List[object] = [classifier_version, now.isoformat()]
+        if month:
+            clauses.append("c.local_date LIKE ?")
+            values.append(month + "-%")
+        query = """
+            SELECT e.status, e.resource_type, e.color, e.confidence, e.method,
+                   COUNT(*) AS observation_count
+            FROM lprm_link_enrichments e
+            JOIN lprm_cells c ON c.source_key = e.source_key
+            WHERE %s
+            GROUP BY e.status, e.resource_type, e.color, e.confidence, e.method
+            ORDER BY observation_count DESC, e.resource_type ASC, e.status ASC
+        """ % " AND ".join(clauses)
+        with self._lock:
+            rows = self._connection.execute(query, values).fetchall()
+        return [
+            LprmLinkEnrichmentSummary(
+                status=str(row["status"]),
+                resource_type=str(row["resource_type"]) if row["resource_type"] else None,
+                color=str(row["color"]) if row["color"] else None,
+                confidence=str(row["confidence"]),
+                method=str(row["method"]),
+                observation_count=int(row["observation_count"]),
+            )
+            for row in rows
+        ]
+
+    def purge_lprm_link_enrichments(
+        self, *, now: datetime, all_rows: bool = False, blocked_only: bool = False
+    ) -> int:
+        """Purge derived classifications only; never touch journal observations."""
+
+        if all_rows and blocked_only:
+            raise ValueError("Choose either all enrichment rows or blocked rows, not both")
+        with self._lock, self._connection:
+            if all_rows:
+                cursor = self._connection.execute("DELETE FROM lprm_link_enrichments")
+            elif blocked_only:
+                cursor = self._connection.execute(
+                    "DELETE FROM lprm_link_enrichments WHERE status = 'blocked'"
+                )
+            else:
+                cursor = self._connection.execute(
+                    """
+                    DELETE FROM lprm_link_enrichments
+                    WHERE expires_at <= ?
+                       OR source_key IN (
+                           SELECT source_key FROM lprm_cells WHERE state != 'active'
+                       )
+                    """,
+                    (now.isoformat(),),
+                )
+        return cursor.rowcount
 
     def summarize(self, local_day: date, timezone) -> DailySummary:
         activities = self.for_day(local_day, timezone)

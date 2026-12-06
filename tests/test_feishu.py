@@ -357,6 +357,60 @@ class FeishuLprmReaderTests(TestCase):
         self.assertEqual(len(snapshot), 1)
         self.assertEqual(snapshot[0].local_date, "2026-11-01")
 
+    def test_reader_extracts_link_from_feishu_rich_text_spans(self):
+        config = SheetConfig(
+            enabled=True,
+            provider="feishu_sheets",
+            api_base_url="https://open.feishu.cn/open-apis",
+            access_token_env="FEISHU_ACCESS_TOKEN",
+            app_id_env="FEISHU_APP_ID",
+            app_secret_env="FEISHU_APP_SECRET",
+            spreadsheet_token="sheet-token",
+            sheet_id="default-tab",
+            header_row=0,
+            first_data_row=1,
+            columns={},
+            layout="daily_grid",
+            monthly_sheet_ids={"2026-11": "november-tab"},
+            date_column="A",
+            count_column="B",
+            material_start_column="C",
+            material_end_column="T",
+            last_data_row=31,
+        )
+        reader = InspectableLprmReader(
+            config,
+            {
+                "november-tab": [
+                    [
+                        "2026/11/1",
+                        "1",
+                        [
+                            {
+                                "type": "url",
+                                "text": "A linked paper",
+                                "link": "https://example.com/paper",
+                                "cellPosition": "C1",
+                            }
+                        ],
+                    ]
+                ]
+            },
+        )
+
+        snapshot = reader.scan()["november-tab"]
+
+        self.assertEqual(snapshot[0].display_text, "A linked paper")
+        self.assertEqual(snapshot[0].url, "https://example.com/paper")
+
+    def test_malformed_rich_text_link_does_not_break_a_sheet_scan(self):
+        text, url = FeishuLprmReader._material_content(
+            [{"type": "url", "text": "A title", "link": "https://bad：example"}]
+        )
+
+        self.assertEqual(text, "A title")
+        self.assertIsNone(url)
+
     def test_reader_uses_the_document_subscription_endpoints(self):
         config = SheetConfig(
             enabled=True,

@@ -7,6 +7,9 @@
   raw timestamps, Feishu identifiers, credentials, or access tokens here.
 - Treat LPRM observations as material-count evidence only. Do not invent time,
   category, device, or consumption from them.
+- Linked-resource enrichment is a separate, local-only cache. Its inferred
+  resource types and palette colours never enter Git, Cloud hand-off memory,
+  notifications, or an LPRM cell; they are not evidence of time spent.
 - State uncertainty plainly. A pattern needs repeated evidence across at least
   two weeks before it is called stable; otherwise label it emerging.
 
@@ -23,6 +26,8 @@
 - Use the least expensive/fastest available Cloud model for routine reflection;
   reserve higher reasoning for a weekly synthesis or a genuine contradiction in
   the evidence. Respect the current plan's displayed Codex usage limit.
+- Link enrichment uses deterministic local rules and bounded public HTML only;
+  it does not call a model or consume Codex tokens.
 
 ## Feedback loop
 

@@ -128,6 +128,47 @@ class StoreAndServiceTests(TestCase):
         removed = self.agent.reconcile_lprm(StaticLprmReader({"tab": ()}))
         self.assertEqual(removed.removed, 2)
 
+    def test_lprm_link_metadata_recovery_is_not_reported_as_a_manual_edit(self):
+        original = self.lprm_cell("tab!C1", "C1", "A paper", "hash-without-link")
+        self.agent.reconcile_lprm(StaticLprmReader({"tab": (original,)}))
+        recovered = LprmCell(
+            source_key="tab!C1",
+            sheet_id="tab",
+            cell="C1",
+            local_date="2026-11-28",
+            display_text="A paper",
+            url="https://example.com/paper",
+            content_hash="hash-with-link",
+        )
+
+        result = self.agent.reconcile_lprm(StaticLprmReader({"tab": (recovered,)}))
+
+        self.assertEqual(result.updated, 0)
+        self.assertEqual(result.conflicts, 0)
+
+    def test_legacy_rich_text_serialization_is_normalized_without_a_false_edit(self):
+        legacy = self.lprm_cell(
+            "tab!C1",
+            "C1",
+            "[{'type': 'url', 'text': 'A paper', 'link': 'https://example.com/paper'}]",
+            "legacy-rich-text-hash",
+        )
+        self.agent.reconcile_lprm(StaticLprmReader({"tab": (legacy,)}))
+        recovered = LprmCell(
+            source_key="tab!C1",
+            sheet_id="tab",
+            cell="C1",
+            local_date="2026-11-28",
+            display_text="A paper",
+            url="https://example.com/paper",
+            content_hash="normalized-rich-text-hash",
+        )
+
+        result = self.agent.reconcile_lprm(StaticLprmReader({"tab": (recovered,)}))
+
+        self.assertEqual(result.updated, 0)
+        self.assertEqual(result.conflicts, 0)
+
     def test_lprm_monitor_records_agent_owned_manual_edits_as_conflicts(self):
         activity = self.activity("agent-owned", 20)
         self.agent.ingest(activity)

@@ -120,3 +120,19 @@ class LprmNotification:
 
     notification_id: int
     result: LprmMonitorResult
+
+
+@dataclass(frozen=True)
+class LprmLinkEnrichmentSummary:
+    """Aggregate local view of inferred linked-resource types.
+
+    This carries no title, URL, domain, sheet reference, page text, or claim
+    about time spent.  Its colour is a local legend key, not Feishu formatting.
+    """
+
+    status: str
+    resource_type: Optional[str]
+    color: Optional[str]
+    confidence: str
+    method: str
+    observation_count: int

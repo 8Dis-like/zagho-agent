@@ -21,6 +21,31 @@ class CategoryDefinition:
 
 
 @dataclass(frozen=True)
+class ResourceTypeDefinition:
+    """A linked-material type, deliberately distinct from a user activity."""
+
+    name: str
+    display_name: str
+    color: str
+    keywords: tuple[str, ...] = ()
+
+
+def default_resource_types() -> Dict[str, ResourceTypeDefinition]:
+    """Return an explainable local palette for linked LPRM material."""
+
+    return {
+        "article": ResourceTypeDefinition("article", "Article", "#2563EB", ("article", "essay", "newsletter", "story")),
+        "paper": ResourceTypeDefinition("paper", "Paper", "#4F46E5", ("paper", "research", "arxiv", "doi", "journal")),
+        "video": ResourceTypeDefinition("video", "Video", "#9333EA", ("video", "watch", "movie", "lecture")),
+        "audio": ResourceTypeDefinition("audio", "Audio", "#D97706", ("podcast", "audio", "listen", "episode")),
+        "book": ResourceTypeDefinition("book", "Book", "#059669", ("book", "chapter", "kindle")),
+        "repository": ResourceTypeDefinition("repository", "Repository", "#475569", ("repository", "repo", "github", "gitlab")),
+        "reference": ResourceTypeDefinition("reference", "Reference", "#0891B2", ("documentation", "docs", "reference", "guide")),
+        "social": ResourceTypeDefinition("social", "Social", "#DB2777", ("thread", "post", "tweet", "weibo")),
+    }
+
+
+@dataclass(frozen=True)
 class SheetConfig:
     enabled: bool
     provider: str
@@ -88,6 +113,46 @@ class MonitorConfig:
 
 
 @dataclass(frozen=True)
+class EnrichmentConfig:
+    """Bounded, separate-worker enrichment of explicitly approved public links."""
+
+    enabled: bool
+    max_items_per_run: int
+    max_items_per_day: int
+    fetch_timeout_seconds: int
+    max_response_bytes: int
+    retry_delay_seconds: int
+    retention_days: int
+    allowed_hosts: tuple[str, ...]
+    resource_types: Mapping[str, ResourceTypeDefinition]
+    classifier_version: str
+    user_agent: str
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.max_items_per_run <= 100:
+            raise ValueError("enrichment.max_items_per_run must be between 1 and 100")
+        if not 1 <= self.max_items_per_day <= 500:
+            raise ValueError("enrichment.max_items_per_day must be between 1 and 500")
+        if not 1 <= self.fetch_timeout_seconds <= 60:
+            raise ValueError("enrichment.fetch_timeout_seconds must be between 1 and 60")
+        if not 16_384 <= self.max_response_bytes <= 2_000_000:
+            raise ValueError("enrichment.max_response_bytes must be between 16384 and 2000000")
+        if not 60 <= self.retry_delay_seconds <= 604_800:
+            raise ValueError("enrichment.retry_delay_seconds must be between 60 and 604800")
+        if not 1 <= self.retention_days <= 365:
+            raise ValueError("enrichment.retention_days must be between 1 and 365")
+        if not self.user_agent.strip():
+            raise ValueError("enrichment.user_agent cannot be empty")
+        for host in self.allowed_hosts:
+            if not host or ":" in host or "/" in host or "@" in host:
+                raise ValueError("enrichment.allowed_hosts must contain bare hostnames")
+        if not self.resource_types:
+            raise ValueError("enrichment.resource_types must not be empty")
+        if not self.classifier_version.strip():
+            raise ValueError("enrichment.classifier_version cannot be empty")
+
+
+@dataclass(frozen=True)
 class AgentSettings:
     database_path: Path
     timezone: str
@@ -98,6 +163,7 @@ class AgentSettings:
     notifications: NotificationConfig
     inbox: InboxConfig
     monitor: MonitorConfig
+    enrichment: EnrichmentConfig
     config_path: Path
     extra: Mapping[str, Any] = field(default_factory=dict)
 
@@ -171,6 +237,17 @@ class AgentSettings:
         raw_notifications = raw.get("notifications", {})
         raw_inbox = raw.get("inbox", {})
         raw_monitor = raw.get("monitor", {})
+        raw_enrichment = raw.get("enrichment", {})
+        raw_resource_types = raw_enrichment.get("resource_types", {})
+        resource_types = {
+            name: ResourceTypeDefinition(
+                name=name,
+                display_name=str(value.get("display_name", name.replace("_", " ").title())),
+                color=str(value.get("color", "#94A3B8")),
+                keywords=tuple(str(word).lower() for word in value.get("keywords", [])),
+            )
+            for name, value in raw_resource_types.items()
+        } or default_resource_types()
         database_path = Path(str(raw.get("database_path", ".data/habit-agent.sqlite3")))
         if not database_path.is_absolute():
             database_path = (config_path.parent / database_path).resolve()
@@ -184,6 +261,7 @@ class AgentSettings:
             "notifications",
             "inbox",
             "monitor",
+            "enrichment",
         }
         return cls(
             database_path=database_path,
@@ -212,6 +290,22 @@ class AgentSettings:
                 event_verification_token_env=str(
                     raw_monitor.get("event_verification_token_env", "FEISHU_EVENT_VERIFICATION_TOKEN")
                 ),
+            ),
+            enrichment=EnrichmentConfig(
+                enabled=bool(raw_enrichment.get("enabled", False)),
+                max_items_per_run=int(raw_enrichment.get("max_items_per_run", 6)),
+                max_items_per_day=int(raw_enrichment.get("max_items_per_day", 20)),
+                fetch_timeout_seconds=int(raw_enrichment.get("fetch_timeout_seconds", 8)),
+                max_response_bytes=int(raw_enrichment.get("max_response_bytes", 262_144)),
+                retry_delay_seconds=int(raw_enrichment.get("retry_delay_seconds", 86_400)),
+                retention_days=int(raw_enrichment.get("retention_days", 30)),
+                allowed_hosts=tuple(
+                    str(host).rstrip(".").lower()
+                    for host in raw_enrichment.get("allowed_hosts", [])
+                ),
+                resource_types=resource_types,
+                classifier_version=str(raw_enrichment.get("classifier_version", "resource-type-v1")),
+                user_agent=str(raw_enrichment.get("user_agent", "zagho-agent-link-classifier/0.1")),
             ),
             config_path=config_path,
             extra={key: value for key, value in raw.items() if key not in known_keys},
@@ -277,5 +371,25 @@ def example_configuration() -> Dict[str, Any]:
             "event_debounce_seconds": 20,
             "event_webhook_enabled": False,
             "event_verification_token_env": "FEISHU_EVENT_VERIFICATION_TOKEN",
+        },
+        "enrichment": {
+            "enabled": False,
+            "max_items_per_run": 6,
+            "max_items_per_day": 20,
+            "fetch_timeout_seconds": 8,
+            "max_response_bytes": 262144,
+            "retry_delay_seconds": 86400,
+            "retention_days": 30,
+            "allowed_hosts": [],
+            "resource_types": {
+                name: {
+                    "display_name": definition.display_name,
+                    "color": definition.color,
+                    "keywords": list(definition.keywords),
+                }
+                for name, definition in default_resource_types().items()
+            },
+            "classifier_version": "resource-type-v1",
+            "user_agent": "zagho-agent-link-classifier/0.1",
         },
     }

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.zagho.habit-agent.enrichment</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>/Users/zagho/Dots/deploy/macos/run-enrichment.sh</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/zagho/Dots</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HABIT_AGENT_WORKSPACE</key>
+    <string>/Users/zagho/Dots</string>
+    <key>HABIT_AGENT_CONFIG</key>
+    <string>/Users/zagho/Dots/config/habit-agent.json</string>
+    <key>PYTHONPYCACHEPREFIX</key>
+    <string>/Users/zagho/Dots/config/.data/pycache</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StartInterval</key>
+  <integer>21600</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>/Users/zagho/Dots/config/.data/enrichment.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/zagho/Dots/config/.data/enrichment.err.log</string>
+</dict>
+</plist>

@@ -89,6 +89,48 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the periodic reconciliation worker using monitor.poll_interval_seconds",
     )
 
+    enrich = subcommands.add_parser(
+        "enrich",
+        help="Safely classify linked LPRM resource types in a separate local worker",
+    )
+    enrich_actions = enrich.add_subparsers(dest="enrich_command", required=True)
+    enrich_run = enrich_actions.add_parser(
+        "run",
+        help="Process a bounded batch of pending local link classifications",
+    )
+    enrich_run.add_argument("--month", help="Optional local month in YYYY-MM")
+    enrich_run.add_argument("--limit", type=int, help="Lower the configured batch limit")
+    enrich_run.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Show a bounded candidate count without opening a link or writing the ledger",
+    )
+    enrich_status = enrich_actions.add_parser(
+        "status",
+        help="Show local queue and privacy-safe rate-limit status",
+    )
+    enrich_status.add_argument("--month", help="Optional local month in YYYY-MM")
+    enrich_summary = enrich_actions.add_parser(
+        "summary",
+        help="Show aggregate linked-resource types and their local palette",
+    )
+    enrich_summary.add_argument("--month", help="Optional local month in YYYY-MM")
+    enrich_purge = enrich_actions.add_parser(
+        "purge",
+        help="Remove expired derived classifications without touching LPRM observations",
+    )
+    enrich_purge.add_argument("--all", action="store_true", help="Remove every derived classification")
+    enrich_purge.add_argument(
+        "--blocked",
+        action="store_true",
+        help="Re-queue only entries blocked by the previous host policy",
+    )
+    enrich_purge.add_argument(
+        "--confirm",
+        action="store_true",
+        help="Required together with --all",
+    )
+
     memory = subcommands.add_parser(
         "memory",
         help="Export privacy-preserving aggregate evidence for long-lived learning",
@@ -157,6 +199,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             return _sync(agent, args)
         if args.command == "monitor":
             return _monitor(agent, args)
+        if args.command == "enrich":
+            return _enrich(agent, args)
         if args.command == "memory":
             return _memory(agent, args)
         if args.command == "serve":
@@ -305,6 +349,113 @@ def _memory(agent: HabitAgent, args: argparse.Namespace) -> int:
         )
     )
     return 1 if args.check and any(result.changed for result in results) else 0
+
+
+def _enrich(agent: HabitAgent, args: argparse.Namespace) -> int:
+    month = validate_month(args.month) if getattr(args, "month", None) else None
+    now = datetime.now(agent.timezone)
+    settings = agent.settings.enrichment
+    if args.enrich_command == "run":
+        result = agent.enrich_lprm_links(
+            limit=args.limit,
+            month=month,
+            dry_run=args.dry_run,
+        )
+        print(
+            json.dumps(
+                {
+                    "operation": "link_enrichment",
+                    "privacy": "local_only_no_sheet_writes",
+                    "candidates": result.candidates,
+                    "attempted": result.attempted,
+                    "classified": result.classified,
+                    "unknown": result.unknown,
+                    "blocked": result.blocked,
+                    "failed": result.failed,
+                    "deferred_by_daily_limit": result.deferred_by_daily_limit,
+                    "dry_run": result.dry_run,
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
+    if args.enrich_command == "status":
+        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        attempted_today = agent.store.lprm_link_enrichment_attempts_since(day_start)
+        pending = agent.store.pending_lprm_link_enrichment_count(
+            classifier_version=settings.classifier_version,
+            now=now,
+            month=month,
+        )
+        print(
+            json.dumps(
+                {
+                    "enabled": settings.enabled,
+                    "network_allowlist_hosts": len(settings.allowed_hosts),
+                    "pending": pending,
+                    "attempted_today": attempted_today,
+                    "daily_limit": settings.max_items_per_day,
+                    "privacy": "local_only_no_sheet_writes",
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
+    if args.enrich_command == "summary":
+        summary = agent.store.lprm_link_enrichment_summary(
+            classifier_version=settings.classifier_version,
+            now=now,
+            month=month,
+        )
+        print(
+            json.dumps(
+                {
+                    "month": month,
+                    "privacy": "local_aggregate_only",
+                    "meaning": "inferred linked resource type, not time spent or consumption",
+                    "classifications": [
+                        {
+                            "status": item.status,
+                            "resource_type": item.resource_type,
+                            "color": item.color,
+                            "confidence": item.confidence,
+                            "method": item.method,
+                            "observations": item.observation_count,
+                        }
+                        for item in summary
+                    ],
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
+    if args.enrich_command == "purge":
+        if args.all and not args.confirm:
+            raise ValueError("Use enrich purge --all --confirm to remove every derived classification.")
+        if args.all and args.blocked:
+            raise ValueError("Use either enrich purge --all or enrich purge --blocked, not both.")
+        removed = agent.purge_lprm_link_enrichments(
+            all_rows=args.all, blocked_only=args.blocked
+        )
+        print(
+            json.dumps(
+                {
+                    "operation": "purge_link_enrichment",
+                    "scope": (
+                        "all_derived_labels"
+                        if args.all
+                        else "blocked_derived_labels"
+                        if args.blocked
+                        else "expired_or_inactive_derived_labels"
+                    ),
+                    "removed": removed,
+                    "privacy": "did_not_touch_lprm_or_activities",
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
+    raise AssertionError("unhandled enrichment command")
 
 
 def _maintenance(settings: AgentSettings, args: argparse.Namespace) -> int:

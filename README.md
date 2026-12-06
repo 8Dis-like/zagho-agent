@@ -206,6 +206,61 @@ report, while retaining the SQLite ledger and aggregate-memory export. See the
 [macOS monitor guide](deploy/macos/README.md#weekly-monitor-log-housekeeping)
 for the guarded command.
 
+## Optional linked-resource enrichment
+
+LPRM's existing green / amber / red cells are **daily-count bands**, not
+material labels.  The optional enrichment worker therefore never changes a
+cell, formula, colour, hyperlink, or Feishu formatting.  It keeps a separate,
+local-only palette for a cautious inferred **linked resource type** such as
+`article`, `paper`, `video`, `audio`, `book`, `repository`, `reference`, or
+`social`.  A linked resource type is not a claim that you read, watched, or
+spent any amount of time with it.
+
+The feature starts disabled.  With an empty `allowed_hosts` list it makes **no
+network requests**; it can only apply a small local host/title rule to the
+private LPRM cell.  To permit page metadata inspection, explicitly enable it
+and name exact public HTTPS hostnames that you are comfortable contacting:
+
+```json
+{
+  "enrichment": {
+    "enabled": true,
+    "allowed_hosts": ["arxiv.org", "www.example.org"],
+    "max_items_per_run": 6,
+    "max_items_per_day": 20,
+    "retention_days": 30
+  }
+}
+```
+
+Enabling a host means its operator can see that this computer requested a
+specific public URL, together with its IP address and time.  The worker sends
+no browser cookies, Feishu credentials, authorization, referrer, or personal
+headers.  It accepts only uncompressed HTML/XHTML from an exact allowlisted
+HTTPS hostname on port 443, blocks URL queries, private/internal addresses,
+cloud-document hosts, shorteners, and unsafe redirects, then reads at most
+256 KiB.  It stores no HTML, page title, page description, redirect target, or
+source domain—only the derived local label, confidence, method, and expiry.
+
+Use the local controls to inspect the feature without revealing private
+material names or URLs:
+
+```bash
+python3 -m habit_agent enrich status
+python3 -m habit_agent enrich run --dry-run
+python3 -m habit_agent enrich run
+python3 -m habit_agent enrich summary
+python3 -m habit_agent enrich purge
+```
+
+`enrich summary` reports aggregate linked-resource types with the local palette
+colour.  These derived labels never enter Feishu change alerts, the aggregate
+Markdown exported to GitHub, or Cloud hand-off memory.  The separate macOS
+worker in [the deployment guide](deploy/macos/README.md#optional-link-enrichment)
+does not load the monitor's secret environment file.  After adding a host to
+the allowlist, use `python3 -m habit_agent enrich purge --blocked` once to
+re-queue entries that were previously held back by the old policy.
+
 ## Device boundaries and the roadmap
 
 “Any device signed into my Feishu account” is a good product goal, but a Feishu login does not expose device-wide browser history, screen time, or app activity to an app. The agent therefore begins with transparent, opted-in capture and uses the device label you supply (`MacBook`, `iPad`, or `iPhone`).

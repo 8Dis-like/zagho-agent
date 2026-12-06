@@ -97,6 +97,69 @@ reconciles the durable SQLite ledger; edits that are created and then reverted
 entirely between polls cannot be seen. For near-real-time event wakeups even
 while this Mac is unavailable, use the VPS bundle in `deploy/README.md`.
 
+## Optional link enrichment
+
+The monitor never opens an LPRM hyperlink.  If you enable optional linked
+resource classification, install its **separate** worker only after adding an
+explicit public-host allowlist to the private configuration:
+
+```json
+"enrichment": {
+  "enabled": true,
+  "allowed_hosts": ["arxiv.org", "www.example.org"],
+  "max_items_per_run": 6,
+  "max_items_per_day": 20,
+  "retention_days": 30
+}
+```
+
+An empty allowlist means no external request.  The worker never writes to
+Feishu and never changes the existing count-band colours.  Its own local
+palette labels only inferred linked-resource types, never time spent or a
+device.  It intentionally does **not** load `config/habit-agent.env`, so the
+process that contacts a public URL has no Feishu app, bot, or inbox secret.
+
+First inspect the local queue without opening a link:
+
+```bash
+/usr/bin/python3 -m habit_agent \
+  --config /Users/zagho/Dots/config/habit-agent.json enrich status
+/usr/bin/python3 -m habit_agent \
+  --config /Users/zagho/Dots/config/habit-agent.json enrich run --dry-run
+```
+
+Then install the six-hour worker:
+
+```bash
+cp deploy/macos/com.zagho.habit-agent.enrichment.plist \
+  "$HOME/Library/LaunchAgents/com.zagho.habit-agent.enrichment.plist"
+launchctl bootout "gui/$(id -u)"/com.zagho.habit-agent.enrichment 2>/dev/null || true
+launchctl bootstrap "gui/$(id -u)" \
+  "$HOME/Library/LaunchAgents/com.zagho.habit-agent.enrichment.plist"
+launchctl kickstart -k "gui/$(id -u)"/com.zagho.habit-agent.enrichment
+```
+
+Check it with:
+
+```bash
+launchctl print "gui/$(id -u)"/com.zagho.habit-agent.enrichment
+tail -f config/.data/enrichment.out.log
+tail -f config/.data/enrichment.err.log
+/usr/bin/python3 -m habit_agent \
+  --config /Users/zagho/Dots/config/habit-agent.json enrich summary
+```
+
+The worker visits only exact allowlisted public HTTPS hosts, rejects query URLs
+and redirects to unapproved hosts, makes no browser/API request, and keeps no
+page text, title, redirect target, or domain in its derived-label cache.  A
+site operator can still observe requests to any host you approve, including
+your IP address and the time of the request.  Remove expired labels with
+`enrich purge`; remove all derived labels only with `enrich purge --all
+--confirm`.  After adding a host to the allowlist, use `enrich purge --blocked`
+to re-queue only the entries blocked under the prior policy.  None of these
+commands touches LPRM cells, activities, or the private ledger's raw journal
+observations.
+
 ## Export durable Cloud memory
 
 The optional second LaunchAgent exports aggregate-only evidence to the private

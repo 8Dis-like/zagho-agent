@@ -55,6 +55,12 @@ def column_label(number: int) -> str:
 def _cell_text(value: Any) -> str:
     if isinstance(value, dict):
         return str(value.get("text", value.get("value", ""))).strip()
+    if isinstance(value, list):
+        # The Sheets API returns rich-text cells as a list of small spans, for
+        # example ``[{"text": "label", "link": "https://…"}]``.  Preserve
+        # the visible label without serialising Python's list representation
+        # into the private ledger.
+        return "".join(_cell_text(part) for part in value).strip()
     return str(value or "").strip()
 
 
@@ -122,7 +128,10 @@ def _formula_string(value: str) -> str:
 def _http_url(value: str) -> Optional[str]:
     """Return only ordinary web URLs, so a title cannot inject a formula."""
 
-    parsed = urlparse(value)
+    try:
+        parsed = urlparse(value)
+    except ValueError:
+        return None
     if parsed.scheme.lower() in {"http", "https"} and parsed.netloc:
         return value
     return None
@@ -677,6 +686,18 @@ class FeishuLprmReader(FeishuSheetsWriter):
         if isinstance(value, dict):
             candidate_url = value.get("url", value.get("link", ""))
             url = _http_url(str(candidate_url)) if candidate_url else None
+        elif isinstance(value, list):
+            # Rich-text ranges return a sequence of spans.  A material slot is
+            # usually one span, but combining labels and accepting the first
+            # ordinary HTTP(S) target also handles an edited multi-span cell.
+            for part in value:
+                if not isinstance(part, dict):
+                    continue
+                candidate_url = part.get("url", part.get("link", ""))
+                candidate = _http_url(str(candidate_url)) if candidate_url else None
+                if candidate:
+                    url = candidate
+                    break
         match = _HYPERLINK_RE.match(text)
         if match:
             raw_url = match.group("url").replace('""', '"')
