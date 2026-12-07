@@ -1,10 +1,13 @@
 """Export aggregate evidence locally and optionally publish it to private GitHub."""
 
 import argparse
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -13,40 +16,110 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def publish(remote: str, output: Path, files: list[str], state_dir: Path) -> None:
+TRIAL_REPO = "8Dis-like/zagho-agent"
+TRIAL_REMOTE = "https://github.com/8Dis-like/zagho-agent.git"
+TRIAL_REPOSITORY_ID = 1476161851
+TRIAL_BRANCH = "codex/cloud-lprm-evidence"
+
+
+def trial_enabled(state_dir: Path) -> bool:
+    try:
+        marker = (state_dir / "publish-trial-evidence").lstat()
+    except FileNotFoundError:
+        return False
+    directory = state_dir.stat()
+    if (not stat.S_ISREG(marker.st_mode) or marker.st_uid != os.geteuid()
+            or stat.S_IMODE(marker.st_mode) != 0o600 or marker.st_size != 0
+            or directory.st_uid != os.geteuid() or directory.st_mode & 0o077):
+        raise ValueError("Use an empty owner-only publication marker in a private trial directory.")
+    return True
+
+
+def verify_private_origin() -> None:
+    origin = subprocess.check_output(["git", "remote", "get-url", "origin"], cwd=ROOT, text=True).strip()
+    info = json.loads(subprocess.check_output(
+        ["gh", "api", "--hostname", "github.com", "repos/" + TRIAL_REPO], text=True,
+        cwd=ROOT, timeout=30,
+    ))
+    if (origin != TRIAL_REMOTE or info.get("private") is not True or info.get("id") != TRIAL_REPOSITORY_ID
+            or info.get("full_name") != TRIAL_REPO):
+        raise ValueError("The trial requires the designated private GitHub repository.")
+
+
+def recent_coverage(coverage: str) -> bool:
+    if not coverage:
+        return False
+    scan = datetime.fromisoformat(coverage)
+    return scan.tzinfo is not None and timedelta(0) <= datetime.now(timezone.utc) - scan <= timedelta(minutes=45)
+
+
+def publish(remote: str, output: Path, files: list[str], state_dir: Path, *, trial_coverage: str = "") -> None:
+    branch = TRIAL_BRANCH if trial_coverage else "main"
+    base = branch
     git_env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    if trial_coverage:
+        if remote != TRIAL_REMOTE or not recent_coverage(trial_coverage):
+            raise ValueError("Waiting for fresh full coverage from the Cloud trial.")
+        verify_private_origin()
+        ref = subprocess.run(
+            ["git", "ls-remote", "--exit-code", "--heads", remote, "refs/heads/" + branch],
+            env=git_env, stdout=subprocess.DEVNULL,
+        )
+        if ref.returncode == 2:
+            base = "main"
+        else:
+            ref.check_returncode()
     with tempfile.TemporaryDirectory(prefix="memory-publish-", dir=state_dir) as tmp:
         checkout = Path(tmp)
         subprocess.run(
-            ["git", "clone", "--quiet", "--depth=1", "--no-tags", "--branch", "main", "--", remote, tmp],
-            env=git_env,
-            check=True,
+            ["git", "clone", "--quiet", "--depth=1", "--no-tags", "--branch", base, "--", remote, tmp],
+            env=git_env, check=True,
         )
+        if trial_coverage and base == branch:
+            previous = checkout / "memory/COLLECTOR.md"
+            if previous.resolve() != previous:
+                raise ValueError("Refusing a symlink in the evidence checkout.")
+            if previous.exists():
+                match = re.search(r"last scanned at or after [*]{2}([^*]+)[*]{2}", previous.read_text())
+                if match and datetime.fromisoformat(match[1]) > datetime.fromisoformat(trial_coverage):
+                    raise ValueError("The branch already contains newer scan coverage.")
         paths = []
         for file in files:
             source = Path(file)
-            path = Path("memory") / source.relative_to(output)
+            rel = source.relative_to(output).as_posix()
+            if source.resolve() != source or not re.fullmatch(r"COLLECTOR[.]md|evidence/[0-9]{4}-(?:0[1-9]|1[0-2])[.]md", rel):
+                raise ValueError("Refusing an unexpected evidence file.")
+            path = Path("memory") / rel
             target = checkout / path
             if target.resolve() != target:
                 raise ValueError("Refusing a symlink in the evidence checkout")
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
             paths.append(str(path))
+        if trial_coverage and ("memory/COLLECTOR.md" not in paths or len(set(paths)) < 2):
+            raise ValueError("The trial needs both monthly evidence and collector coverage.")
         subprocess.run(["git", "add", "--", *paths], cwd=checkout, check=True)
         diff = subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=checkout)
-        if diff.returncode == 0:
+        if diff.returncode == 0 and base == branch:
             print("Published evidence is already current.")
             return
-        if diff.returncode != 1:
-            diff.check_returncode()
-        subprocess.run(["git", "commit", "-m", "chore(memory): export aggregate evidence"], cwd=checkout, check=True)
-        subprocess.run(["git", "push", "origin", "HEAD:refs/heads/main"], cwd=checkout, env=git_env, check=True)
+        if diff.returncode:
+            if diff.returncode != 1:
+                diff.check_returncode()
+            subprocess.run(["git", "commit", "-m", "chore(memory): export aggregate evidence"], cwd=checkout, check=True)
+        if trial_coverage:
+            push_url = subprocess.check_output(["git", "remote", "get-url", "--push", "origin"], cwd=checkout, text=True)
+            if push_url.strip() != TRIAL_REMOTE or not recent_coverage(trial_coverage):
+                raise ValueError("The trial destination or scan freshness has changed.")
+            verify_private_origin()
+        subprocess.run(["git", "push", "origin", "HEAD:refs/heads/" + branch], cwd=checkout, env=git_env, check=True)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path, default=Path("/var/lib/zagho-agent"))
     parser.add_argument("--config", type=Path, default=os.environ.get("HABIT_AGENT_CONFIG"))
+    parser.add_argument("--trial", action="store_true", help="Use only the private trial publication marker.")
     args = parser.parse_args()
     state_dir = args.state_dir.resolve()
     config = (args.config or state_dir / "habit-agent.json").resolve()
@@ -65,17 +138,21 @@ def main() -> int:
         return result.returncode
 
     print(result.stdout.strip(), flush=True)
-    remote = os.environ.get("HABIT_AGENT_EVIDENCE_REMOTE")
-    if not remote:
-        return 0
-
-    receipt = json.loads(result.stdout)
-    if receipt["last_lprm_coverage_at"] is None:
-        print("Local evidence saved. Waiting for a scan of every configured tab before publishing.", file=sys.stderr)
-        return 1
+    remote = None if args.trial else os.environ.get("HABIT_AGENT_EVIDENCE_REMOTE")
     try:
-        publish(remote, output, receipt["files"], state_dir)
-    except (OSError, ValueError, subprocess.CalledProcessError):
+        trial = trial_enabled(state_dir)
+        if not remote and not trial:
+            return 0
+        receipt = json.loads(result.stdout)
+        coverage = receipt["last_lprm_coverage_at"]
+        if not coverage:
+            print("Local evidence saved. Waiting for a scan of every configured tab before publishing.", file=sys.stderr)
+            return 1
+        if trial:
+            publish(TRIAL_REMOTE, output, receipt["files"], state_dir, trial_coverage=coverage)
+        else:
+            publish(remote, output, receipt["files"], state_dir)
+    except (OSError, ValueError, subprocess.SubprocessError):
         print("Git publication failed. The local evidence export is available for retry.", file=sys.stderr)
         return 1
     return 0

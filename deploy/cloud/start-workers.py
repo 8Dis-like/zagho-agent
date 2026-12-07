@@ -86,8 +86,14 @@ def ensure_worker(role, state, environment=None):
             env = {k: v for k, v in env.items()
                    if not k.startswith(("FEISHU_", "ZAGHO_", "HABIT_AGENT_"))}
         if role == "export":
-            # This worker only needs Python and access to the local ledger.
-            env = {key: value for key, value in env.items() if key in {"PATH", "HOME", "LANG", "LC_ALL", "TZ"}}
+            # Keep the managed GitHub credentials, proxy and trust settings
+            # available to the optional private publisher.
+            keep = {
+                "PATH", "HOME", "LANG", "LC_ALL", "TZ", "XDG_CONFIG_HOME",
+                "GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR", "SSL_CERT_FILE",
+                "SSL_CERT_DIR", "GIT_SSL_CAINFO", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+            }
+            env = {key: value for key, value in env.items() if key.upper() in keep}
         with (state / (role + ".log")).open("ab") as log:
             worker = subprocess.Popen(
                 [sys.executable, "-u", *command(role, state, environment)],

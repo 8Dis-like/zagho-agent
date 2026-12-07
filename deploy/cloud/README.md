@@ -36,8 +36,17 @@ the private `export.log` and aggregate Markdown in the trial directory.
 These workers run for the lifetime of this Linux instance.
 Check `$pilot_dir/memory/COLLECTOR.md` for the latest coverage across all
 configured tabs and `$pilot_dir/memory/evidence/` for the aggregate export.
-The trial works from a separate SQLite ledger, and the export stays on the
-trial machine when `HABIT_AGENT_EVIDENCE_REMOTE` is unset. Keep the Mac jobs
+The trial works from a separate SQLite ledger. Its scheduler saves evidence
+locally by default. To enable publication to the private repository's
+`codex/cloud-lprm-evidence` branch, run
+`install -m 600 /dev/null "$pilot_dir/publish-trial-evidence"` inside the
+owner-only trial directory. Run
+`python3 deploy/cloud/export-memory.py --trial --state-dir "$pilot_dir"`
+to publish immediately. Each scheduled export checks
+the marker and verifies the repository's identity, visibility and scan coverage
+before publication. Coverage must include every configured tab within the last
+45 minutes. Only monthly aggregate reports and `memory/COLLECTOR.md` are staged.
+Removing the marker returns the scheduler to local exports. Keep the Mac jobs
 running until live coverage and repeated exports have been verified. Remove
 the temporary trial state before publishing a reusable Codex environment.
 
@@ -107,7 +116,9 @@ each run. The brief also works for an on-demand check-in.
 On the designated trial instance, add `--hlens-environment zagho-agent`
 to the worker launcher to run the weekly dispatcher alongside the monitor and
 exporter. It uses the signed-in `codex cloud` CLI, which needs HTTPS access
-to `chatgpt.com`. The resulting check-in appears as a new Codex Cloud task.
+to `chatgpt.com`. A successful submission creates a new Codex Cloud task.
+With trial Git publication enabled, the check-in reads the
+`codex/cloud-lprm-evidence` branch. Otherwise it reads `main`.
 Inspect `hlens-schedule.json` in the private trial directory for the next due
 time, service access, and the most recent submission status. A preflight
 failure retries after 15 minutes. If a submission is interrupted, check the

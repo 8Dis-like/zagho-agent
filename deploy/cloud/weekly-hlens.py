@@ -66,11 +66,12 @@ def dispatch(path, state, now):
 
     # Reserve the occurrence before submitting. An interrupted request might
     # already have created a task. Replaying it could duplicate the check-in.
+    branch = "codex/cloud-lprm-evidence" if (path.parent / "publish-trial-evidence").is_file() else "main"
     state.update(next_due=next_sunday(now).isoformat(), status="submission_unconfirmed", service_access="verified",
-                 last_attempt=now.isoformat())
+                 last_attempt=now.isoformat(), last_branch=branch)
     save(path, state)
     try:
-        result = run_cli(["exec", "--env", state["environment"], "--branch", "main", BRIEF], 120)
+        result = run_cli(["exec", "--env", state["environment"], "--branch", branch, BRIEF], 120)
     except (OSError, subprocess.TimeoutExpired):
         return
     if result.returncode == 0:

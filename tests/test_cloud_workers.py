@@ -40,6 +40,15 @@ class CloudWorkerTests(TestCase):
                 self.assertEqual(submit.call_count, 1)
             self.assertEqual(state["next_due"], (sunday + timedelta(weeks=1)).isoformat())
             self.assertEqual(state["status"], "submission_unconfirmed")
+            (path.parent / "publish-trial-evidence").touch(mode=0o600)
+            accepted = subprocess.CompletedProcess([], 0, stdout="https://chatgpt.com/codex/tasks/task_fixture")
+            with patch.object(weekly, "check_service", return_value=True), patch.object(
+                weekly, "run_cli", return_value=accepted
+            ) as submit:
+                weekly.dispatch(path, state, sunday + timedelta(weeks=1))
+            self.assertIn("codex/cloud-lprm-evidence", submit.call_args.args[0])
+            self.assertEqual(state["last_task_url"], accepted.stdout)
+            self.assertEqual(state["status"], "submitted")
 
     def test_concurrent_launch_stale_pid_and_restart_share_one_worker_per_role(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -122,3 +131,4 @@ class CloudWorkerTests(TestCase):
                 run.return_value.returncode = 0
                 self.assertTrue(scheduler.export(Path("/private/trial")))
             self.assertNotIn("HABIT_AGENT_EVIDENCE_REMOTE", run.call_args.kwargs["env"])
+            self.assertIn("--trial", run.call_args.args[0])

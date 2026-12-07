@@ -1,4 +1,4 @@
-"""Run six-hour aggregate exports locally for this Cloud trial."""
+"""Run six-hour aggregate exports for this Cloud trial."""
 import argparse
 from datetime import datetime, timedelta
 import fcntl
@@ -28,7 +28,7 @@ def export(state_dir):
         result = subprocess.run(
             [
                 sys.executable, str(ROOT / "deploy/cloud/export-memory.py"),
-                "--state-dir", str(state_dir), "--config", str(state_dir / "habit-agent.json"),
+                "--trial", "--state-dir", str(state_dir), "--config", str(state_dir / "habit-agent.json"),
             ],
             cwd=ROOT,
             env=env,
