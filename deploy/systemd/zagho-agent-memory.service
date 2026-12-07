@@ -1,0 +1,23 @@
+[Unit]
+Description=Export Zagho habit-agent aggregate evidence
+Wants=network-online.target
+After=network-online.target zagho-agent-learning-monitor.service
+StartLimitIntervalSec=30m
+StartLimitBurst=4
+
+[Service]
+Type=oneshot
+User=zagho-agent
+WorkingDirectory=/srv/zagho-agent
+StateDirectory=zagho-agent
+StateDirectoryMode=0700
+UMask=0077
+Environment=HABIT_AGENT_CONFIG=/var/lib/zagho-agent/habit-agent.json
+EnvironmentFile=-/etc/zagho-agent/learning-export.env
+ExecStart=/usr/bin/python3 /srv/zagho-agent/deploy/cloud/export-memory.py
+TimeoutStartSec=3m
+Restart=on-failure
+RestartSec=5m
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict

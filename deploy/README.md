@@ -1,5 +1,9 @@
 # Always-on deployment
 
+For the three-job Mac migration, see the [polling collector and evidence export](cloud/README.md).
+That setup needs outbound HTTPS and keeps its private SQLite ledger on a
+durable Linux host.
+
 This bundle targets one small Linux VPS with Docker Compose, a durable local
 disk, and systemd. It intentionally keeps SQLite on one host: do not run
 multiple replicas, mount the ledger over network storage, or put the inbox and

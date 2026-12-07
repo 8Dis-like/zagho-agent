@@ -974,6 +974,20 @@ class ActivityStore:
             ).fetchall()
         return [(str(row["local_date"]), int(row["observation_count"])) for row in rows]
 
+    def last_lprm_coverage_at(self, sources: Sequence[str]) -> Optional[datetime]:
+        """Return the oldest last-successful scan among all configured tabs."""
+
+        with self._lock:
+            scans = {
+                row["source"]: row["last_scanned_at"]
+                for row in self._connection.execute(
+                    "SELECT source, last_scanned_at FROM lprm_scan_state"
+                )
+            }
+        if not sources or any(source not in scans for source in sources):
+            return None
+        return min(datetime.fromisoformat(scans[source]) for source in sources)
+
     def lprm_observation_months(self) -> List[str]:
         """Return month labels for every retained LPRM observation, without text."""
 

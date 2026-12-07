@@ -16,7 +16,14 @@ from .config import AgentSettings, example_configuration
 from .domain import Activity
 from .feishu import DryRunSheetWriter, FeishuDailyGridWriter, FeishuLprmReader, FeishuSheetsWriter
 from .maintenance import clear_monitor_output_log
-from .memory import current_month, export_monthly_evidence, known_months, validate_month
+from .memory import (
+    current_month,
+    export_monthly_evidence,
+    known_months,
+    render_collector_status,
+    save_markdown_if_changed,
+    validate_month,
+)
 from .notifications import FeishuWebhookNotifier
 from .service import HabitAgent
 from .web import run_inbox
@@ -158,6 +165,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--check",
         action="store_true",
         help="Report whether the export would change without writing it",
+    )
+    memory_export.add_argument(
+        "--collector-status",
+        action="store_true",
+        help="Also export the last successful LPRM scan coverage to COLLECTOR.md",
     )
 
     maintenance = subcommands.add_parser(
@@ -315,6 +327,12 @@ def _memory(agent: HabitAgent, args: argparse.Namespace) -> int:
         raise AssertionError("unhandled memory command")
     if args.month and args.all:
         raise ValueError("Use either --month or --all, not both.")
+    coverage = None
+    if args.collector_status:
+        reader = FeishuLprmReader(agent.settings.sheet)
+        coverage = agent.store.last_lprm_coverage_at(
+            tuple(reader.source_for_sheet(sheet_id) for sheet_id in reader.sheet_ids())
+        )
     current = current_month(agent.timezone)
     months = (
         known_months(agent.store, agent.timezone, include=current)
@@ -335,20 +353,25 @@ def _memory(agent: HabitAgent, args: argparse.Namespace) -> int:
         )
         for month in months
     )
-    print(
-        json.dumps(
-            {
-                "changed": any(result.changed for result in results),
-                "files": [str(result.path) for result in results],
-                "months": [result.month for result in results],
-                "activities": sum(result.activity_count for result in results),
-                "lprm_observations": sum(result.lprm_observations for result in results),
-                "privacy": "aggregate_only",
-            },
-            ensure_ascii=False,
+    receipt = {
+        "changed": any(result.changed for result in results),
+        "files": [str(result.path) for result in results],
+        "months": [result.month for result in results],
+        "activities": sum(result.activity_count for result in results),
+        "lprm_observations": sum(result.lprm_observations for result in results),
+        "privacy": "aggregate_only",
+    }
+    if args.collector_status:
+        status_path = output_dir / "COLLECTOR.md"
+        status = render_collector_status(
+            coverage, agent.timezone, agent.settings.monitor.poll_interval_seconds
         )
-    )
-    return 1 if args.check and any(result.changed for result in results) else 0
+        status_changed = save_markdown_if_changed(status_path, status, write=not args.check)
+        receipt["files"].append(str(status_path))
+        receipt["changed"] = receipt["changed"] or status_changed
+        receipt["last_lprm_coverage_at"] = coverage.isoformat() if coverage is not None else None
+    print(json.dumps(receipt, ensure_ascii=False))
+    return 1 if args.check and receipt["changed"] else 0
 
 
 def _enrich(agent: HabitAgent, args: argparse.Namespace) -> int:
@@ -512,11 +535,10 @@ def _monitor(agent: HabitAgent, args: argparse.Namespace) -> int:
 def _run_monitor(agent: HabitAgent, reader: FeishuLprmReader, args: argparse.Namespace) -> int:
     """Run one pass or a resilient event-woken polling worker."""
 
-    next_scan_at = 0.0
+    next_scan_at = time.monotonic()
     scan_retry_seconds = 5
     next_notification_attempt_at = 0.0
     notification_retry_seconds = 5
-    first_pass = True
 
     while True:
         now = datetime.now(agent.timezone)
@@ -535,7 +557,7 @@ def _run_monitor(agent: HabitAgent, reader: FeishuLprmReader, args: argparse.Nam
             if event_wait_seconds == 0:
                 event_ids = tuple(event_id for event_id, _received_at in queued_events)
 
-        should_scan = first_pass or monotonic_now >= next_scan_at or bool(event_ids)
+        should_scan = monotonic_now >= next_scan_at or bool(event_ids)
         if should_scan:
             try:
                 result = agent.reconcile_lprm(reader, event_ids=event_ids)
@@ -550,7 +572,6 @@ def _run_monitor(agent: HabitAgent, reader: FeishuLprmReader, args: argparse.Nam
                 scan_retry_seconds = min(scan_retry_seconds * 2, 300)
             else:
                 print(agent.render_lprm_monitor_update(result))
-                first_pass = False
                 scan_retry_seconds = 5
                 next_scan_at = time.monotonic() + agent.settings.monitor.poll_interval_seconds
 
@@ -571,7 +592,7 @@ def _run_monitor(agent: HabitAgent, reader: FeishuLprmReader, args: argparse.Nam
         sleep_candidates = [15.0, max(1.0, next_scan_at - time.monotonic())]
         if event_wait_seconds is not None:
             sleep_candidates.append(max(1.0, event_wait_seconds))
-        if agent.store.pending_lprm_notifications():
+        if args.send and agent.store.pending_lprm_notifications():
             sleep_candidates.append(max(1.0, next_notification_attempt_at - time.monotonic()))
         time.sleep(min(sleep_candidates))
 

@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh Zagho habit-agent evidence every six hours
+
+[Timer]
+OnBootSec=2m
+OnCalendar=*-*-* 00,06,12,18:00:00 Asia/Shanghai
+Persistent=true
+
+[Install]
+WantedBy=timers.target

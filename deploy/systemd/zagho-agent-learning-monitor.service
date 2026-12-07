@@ -1,0 +1,22 @@
+[Unit]
+Description=Zagho habit-agent polling collector
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=zagho-agent
+WorkingDirectory=/srv/zagho-agent
+StateDirectory=zagho-agent
+StateDirectoryMode=0700
+UMask=0077
+Environment=HABIT_AGENT_CONFIG=/var/lib/zagho-agent/habit-agent.json
+EnvironmentFile=/etc/zagho-agent/learning-monitor.env
+ExecStart=/usr/bin/python3 -u -m habit_agent monitor --loop $HABIT_AGENT_MONITOR_FLAGS
+Restart=on-failure
+RestartSec=10s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

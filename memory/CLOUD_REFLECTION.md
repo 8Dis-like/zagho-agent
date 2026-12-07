@@ -11,6 +11,7 @@ Read, in this order:
 2. memory/feedback.md
 3. memory/HLENS.md
 4. At most the three newest files in memory/evidence/
+5. memory/COLLECTOR.md if present, for the last successful coverage timestamp
 
 Do not read local SQLite files, config files, Git history, material titles,
 links, or secrets. Evidence files are aggregate-only; LPRM counts are not time
@@ -27,10 +28,15 @@ Keep it below 1,200 tokens and include:
 Do not add a nudge, a health claim, or a behavioural recommendation unless the
 user has explicitly requested it through active feedback. If no conclusion has
 changed, leave files untouched and say so.
+Use the collector timestamp to report stale or missing evidence even when the
+aggregate counts look unchanged.
 ```
 
-For the initial Cloud environment, connect only this private GitHub repository.
-Do not add Feishu credentials or permit Feishu network access: the Mac monitor
-is still the data collector. Configure write access only if you want the Cloud
-task to commit `HLENS.md`; otherwise review its diff and commit through your
-normal GitHub flow.
+For a Cloud reflection, use only the evidence in this private GitHub
+repository. The collector handles direct Feishu access. Configure Git write
+access if you want the Cloud task to commit `HLENS.md`, or review its diff
+and commit through your normal GitHub flow.
+
+The weekly check-in uses Sunday 23:00 Asia/Shanghai. In each run, use the
+latest available GitHub evidence and post the concise check-in in the task.
+Use the same brief for an on-demand review.

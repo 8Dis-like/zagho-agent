@@ -14,10 +14,10 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 import re
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Iterable, Optional, Sequence
 from zoneinfo import ZoneInfo
 
 from .domain import Activity
@@ -105,17 +105,38 @@ def export_monthly_evidence(
         timezone_name=timezone_name,
         month=month,
     )
-    previous = target.read_text(encoding="utf-8") if target.exists() else None
-    changed = previous != content
-    if changed and write:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+    changed = save_markdown_if_changed(target, content, write=write)
     return EvidenceExportResult(
         month=month,
         path=target,
         changed=changed,
         activity_count=activity_count,
         lprm_observations=lprm_observations,
+    )
+
+
+def save_markdown_if_changed(target: Path, content: str, *, write: bool) -> bool:
+    previous = target.read_text(encoding="utf-8") if target.exists() else None
+    if previous == content:
+        return False
+    if write:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    return True
+
+
+def render_collector_status(
+    coverage_at: Optional[datetime], timezone: ZoneInfo, poll_interval_seconds: int
+) -> str:
+    coverage = "Waiting for a successful scan of every configured tab."
+    if coverage_at is not None:
+        timestamp = coverage_at.astimezone(timezone).isoformat(timespec="seconds")
+        coverage = f"Every configured tab was last scanned at or after **{timestamp}**."
+    return (
+        "# LPRM collector\n\n"
+        f"{coverage}\n\n"
+        f"Times use {timezone.key}. The configured poll interval is {poll_interval_seconds} seconds. "
+        "The six-hour export refreshes this page with the latest scan timestamp.\n"
     )
 
 

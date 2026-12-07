@@ -69,10 +69,13 @@ class SheetConfig:
     material_end_column: str = "T"
     last_data_row: int = 31
     include_duration: bool = False
+    app_token_flow: str = "oauth"
 
     def __post_init__(self) -> None:
         if self.enabled and (not self.spreadsheet_token or not self.sheet_id):
             raise ValueError("An enabled sheet needs spreadsheet_token and sheet_id")
+        if self.app_token_flow not in {"oauth", "tenant_internal"}:
+            raise ValueError("sheet.app_token_flow must be oauth or tenant_internal")
         if self.layout not in {"event_log", "daily_grid"}:
             raise ValueError("sheet.layout must be event_log or daily_grid")
         if self.layout == "event_log" and self.first_data_row <= self.header_row:
@@ -201,6 +204,7 @@ class AgentSettings:
             access_token_env=str(raw_sheet.get("access_token_env", "FEISHU_ACCESS_TOKEN")),
             app_id_env=str(raw_sheet.get("app_id_env", "FEISHU_APP_ID")),
             app_secret_env=str(raw_sheet.get("app_secret_env", "FEISHU_APP_SECRET")),
+            app_token_flow=str(raw_sheet.get("app_token_flow", "oauth")),
             spreadsheet_token=str(raw_sheet.get("spreadsheet_token", "")),
             sheet_id=str(raw_sheet.get("sheet_id", "")),
             header_row=int(raw_sheet.get("header_row", 0 if layout == "daily_grid" else 1)),

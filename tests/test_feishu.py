@@ -1,5 +1,10 @@
+import json
+from dataclasses import replace
 from datetime import timezone
+from io import BytesIO
 from unittest import TestCase
+from unittest.mock import patch
+from urllib.error import HTTPError
 
 from habit_agent.adapters import SheetRow
 from habit_agent.config import SheetConfig
@@ -37,8 +42,8 @@ class TokenInspectableWriter(FeishuSheetsWriter):
         self.response = response
         self.requests = []
 
-    def _oauth_request(self, payload):
-        self.requests.append(payload)
+    def _request_app_token(self, url, payload):
+        self.requests.append((url, payload))
         return self.response
 
 
@@ -141,11 +146,11 @@ class FeishuWriterTests(TestCase):
         self.assertEqual(
             writer.requests,
             [
-                {
+                ("https://accounts.feishu.cn/oauth/v3/token", {
                     "grant_type": "client_credentials",
                     "client_id": "cli_example",
                     "client_secret": "secret-example",
-                }
+                })
             ],
         )
         self.assertEqual(writer._cached_token, ("jwt-token", 2740))
@@ -158,6 +163,52 @@ class FeishuWriterTests(TestCase):
 
         self.assertEqual(writer._token(), "legacy-token")
         self.assertEqual(writer._cached_token, ("legacy-token", 1060))
+
+    def test_internal_app_renews_token_before_expiry_on_the_same_host(self):
+        now = 1000
+        writer = FeishuSheetsWriter(
+            replace(self.config, app_token_flow="tenant_internal"),
+            environ={"FEISHU_APP_ID": "cli_example", "FEISHU_APP_SECRET": "test-secret"},
+            now=lambda: now,
+        )
+        responses = [
+            BytesIO(b'{"code":0,"tenant_access_token":"token-1","expire":7200}'),
+            BytesIO(b'{"code":0,"data":{}}'),
+            BytesIO(b'{"code":0,"tenant_access_token":"token-2","expire":7200}'),
+            BytesIO(b'{"code":0,"data":{}}'),
+        ]
+        with patch("habit_agent.feishu.urlopen", side_effect=responses) as send:
+            self.assertEqual(writer._token(), "token-1")
+            now = 8139
+            writer._request("GET", "/test")
+            now = 8140
+            writer._request("GET", "/test")
+
+        initial, read1, renewal, read2 = [call.args[0] for call in send.call_args_list]
+        for exchange in (initial, renewal):
+            self.assertEqual(exchange.full_url, "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal")
+            self.assertEqual(exchange.method, "POST")
+            self.assertEqual(json.loads(exchange.data), {"app_id": "cli_example", "app_secret": "test-secret"})
+            self.assertIsNone(exchange.get_header("Authorization"))
+        for read, token in ((read1, "token-1"), (read2, "token-2")):
+            self.assertEqual(read.full_url, "https://open.feishu.cn/open-apis/test")
+            self.assertEqual(read.get_header("Authorization"), "Bearer " + token)
+            self.assertIsNone(read.data)
+
+    def test_internal_app_authentication_errors_hide_response_bodies(self):
+        writer = FeishuSheetsWriter(
+            replace(self.config, app_token_flow="tenant_internal"),
+            environ={"FEISHU_APP_ID": "cli_example", "FEISHU_APP_SECRET": "test-secret"},
+        )
+        for response in (
+            HTTPError("https://open.feishu.cn", 401, "bad credentials", {}, BytesIO(b"test-secret")),
+            BytesIO(b'{"code":10001,"msg":"test-secret"}'),
+        ):
+            with patch("habit_agent.feishu.urlopen", side_effect=[response]):
+                with self.assertRaises(FeishuAPIError) as result:
+                    writer._token()
+            self.assertNotIn("test-secret", str(result.exception))
+            self.assertIsNone(writer._cached_token)
 
     def test_direct_access_token_bypasses_app_credential_exchange(self):
         writer = FeishuSheetsWriter(

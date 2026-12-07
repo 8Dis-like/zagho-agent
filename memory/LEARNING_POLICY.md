@@ -5,6 +5,8 @@
 - SQLite remains the private source of truth. Do not upload it to Codex Cloud.
 - Commit only aggregate evidence. Never add material titles, hyperlinks, notes,
   raw timestamps, Feishu identifiers, credentials, or access tokens here.
+- `COLLECTOR.md` can report the collector's scan coverage timestamp for
+  operational freshness. Keep individual activity and edit timestamps private.
 - Treat LPRM observations as material-count evidence only. Do not invent time,
   category, device, or consumption from them.
 - Linked-resource enrichment is a separate, local-only cache. Its inferred
