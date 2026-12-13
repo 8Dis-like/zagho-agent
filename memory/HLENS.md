@@ -1,24 +1,32 @@
 # HLens — current habit snapshot
 
-Last reviewed: 2026-12-01 Asia/Shanghai (UTC+08:00)
-Status: local baseline; no Cloud reflection has been run yet.
+Cloud review on 2026-12-13 · Asia/Shanghai
 
-## What is known
+## Coverage
 
-- The LPRM journal has a 298-cell baseline of material observations for
-  November 2026. Those cells show that material was recorded, but they do not
-  supply trustworthy duration, device, or category data.
-- No explicit timed activities are in the local ledger yet, so there is no
-  defensible time-spent, category, device, or time-of-day habit pattern.
+The November and December exports on `main` contain 409 active LPRM material
+observations. November accounts for 298 and December 1–13 for 111. The
+collector reports a successful scan of every configured tab as of 18:00 on
+December 13. The final day is partial. Later edits may be missing.
 
-## What is not known yet
+## Stable pattern
 
-- How much time was spent on the observed material.
-- Whether particular devices, categories, or times of day dominate.
-- Whether any apparent pattern is stable rather than a short-term fluctuation.
+Every date from November 1 through December 13 has at least one recorded
+material observation, a span of 43 consecutive dates. This establishes
+consistent journal coverage. The dates alone cannot establish when entries
+were made or whether the materials were consumed.
 
-## Next review trigger
+## Emerging patterns and limits
 
-Run a Cloud reflection after explicit feedback arrives or five explicit timed
-activities have accumulated. Until then, keep gathering aggregate evidence
-without guessing.
+Daily counts vary. There is no clear new trend in the partial December data.
+Neither export contains an explicitly timed activity. Time spent, time of
+day, device, category and intent remain unknown.
+
+## Active feedback
+
+No active corrections, preferences or outcome feedback.
+
+## Next review
+
+Review next Sunday, or sooner if explicit feedback arrives or five new
+timed activities are recorded.
