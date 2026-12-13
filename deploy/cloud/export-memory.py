@@ -68,10 +68,14 @@ def safe_path(path: Path, root: Path) -> bool:
         return False
 
 
-def publish(remote: str, output: Path, files: list[str], state_dir: Path, *, trial_coverage: str = "") -> None:
+def publish(remote: str, output: Path, files: list[str], state_dir: Path, *,
+            trial_coverage: str = "", trial_slot_start: str = "") -> None:
     branch = TRIAL_BRANCH if trial_coverage else "main"
     base = branch
     git_env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    if trial_slot_start and (not trial_coverage or
+                             datetime.fromisoformat(trial_coverage) < datetime.fromisoformat(trial_slot_start)):
+        raise ValueError("A scheduled trial needs coverage from this slot.")
     if trial_coverage:
         if remote != TRIAL_REMOTE or not recent_coverage(trial_coverage):
             raise ValueError("Waiting for fresh full coverage from the Cloud trial.")
@@ -97,6 +101,9 @@ def publish(remote: str, output: Path, files: list[str], state_dir: Path, *, tri
                 raise ValueError("Refusing a symlink in the evidence checkout.")
             if previous.exists():
                 match = re.search(r"last scanned at or after [*]{2}([^*]+)[*]{2}", previous.read_text())
+                if trial_slot_start and match and datetime.fromisoformat(match[1]) >= datetime.fromisoformat(trial_slot_start):
+                    print("Another trial pass already published this slot.")
+                    return
                 if match and datetime.fromisoformat(match[1]) > datetime.fromisoformat(trial_coverage):
                     raise ValueError("The branch already contains newer scan coverage.")
         paths = []
@@ -137,7 +144,10 @@ def main() -> int:
     parser.add_argument("--state-dir", type=Path, default=Path("/var/lib/zagho-agent"))
     parser.add_argument("--config", type=Path, default=os.environ.get("HABIT_AGENT_CONFIG"))
     parser.add_argument("--trial", action="store_true", help="Use only the private trial publication marker.")
+    parser.add_argument("--trial-slot-start", default="", help="Skip a trial slot already published by another pass.")
     args = parser.parse_args()
+    if args.trial_slot_start and not args.trial:
+        parser.error("--trial-slot-start requires --trial.")
     state_dir = args.state_dir.resolve()
     config = (args.config or state_dir / "habit-agent.json").resolve()
     if not config.is_file():
@@ -158,6 +168,8 @@ def main() -> int:
     remote = None if args.trial else os.environ.get("HABIT_AGENT_EVIDENCE_REMOTE")
     try:
         trial = trial_enabled(state_dir)
+        if args.trial_slot_start and not trial:
+            raise ValueError("Scheduled trial publication requires a marker.")
         if not remote and not trial:
             return 0
         receipt = json.loads(result.stdout)
@@ -166,7 +178,8 @@ def main() -> int:
             print("Local evidence saved. Waiting for a scan of every configured tab before publishing.", file=sys.stderr)
             return 1
         if trial:
-            publish(TRIAL_REMOTE, output, receipt["files"], state_dir, trial_coverage=coverage)
+            publish(TRIAL_REMOTE, output, receipt["files"], state_dir,
+                    trial_coverage=coverage, trial_slot_start=args.trial_slot_start)
         else:
             publish(remote, output, receipt["files"], state_dir)
     except (OSError, ValueError, subprocess.SubprocessError):
