@@ -237,39 +237,33 @@ class FeishuSheetsWriter:
                 "Set %s, or both %s and %s, before syncing Feishu."
                 % (self.sheet.access_token_env, self.sheet.app_id_env, self.sheet.app_secret_env)
             )
-        # Feishu's current self-built-app flow is OAuth 2.0 client
-        # credentials.  ``access_token`` is the tenant access token under its
-        # new name; it is deliberately not persisted and is refreshed from the
-        # app credentials as needed.  A direct FEISHU_ACCESS_TOKEN remains
-        # useful for short-lived manual troubleshooting.
-        result = self._oauth_request(
-            {
-                "grant_type": "client_credentials",
-                "client_id": app_id,
-                "client_secret": app_secret,
-            }
-        )
-        # Keep the legacy response name as a small compatibility affordance
-        # for a self-hosted mock or an older Feishu environment.  The current
-        # public endpoint returns ``access_token``.
+        if self.sheet.app_token_flow == "tenant_internal":
+            result = self._request_app_token(
+                "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
+                {"app_id": app_id, "app_secret": app_secret},
+            )
+        else:
+            result = self._request_app_token(
+                "https://accounts.feishu.cn/oauth/v3/token",
+                {"grant_type": "client_credentials", "client_id": app_id, "client_secret": app_secret},
+            )
         token = result.get("access_token") or result.get("tenant_access_token")
-        if not token:
+        if not isinstance(token, str) or not token:
             raise FeishuAPIError("Feishu did not return an access token")
-        expires_in = int(result.get("expires_in", result.get("expire", 7200)))
-        self._cached_token = (str(token), self._now() + max(expires_in - 60, 60))
-        return str(token)
+        try:
+            expires_in = int(result.get("expires_in", result.get("expire", 7200)))
+        except (TypeError, ValueError, OverflowError):
+            raise FeishuAPIError("Feishu returned an invalid token lifetime") from None
+        if expires_in <= 0:
+            raise FeishuAPIError("Feishu returned an expired access token")
+        self._cached_token = (token, self._now() + max(expires_in - 60, 0))
+        return token
 
-    def _oauth_request(self, payload: Mapping[str, Any]) -> Dict[str, Any]:
-        """Get an app token from Feishu's OAuth endpoint.
-
-        This endpoint deliberately has a different response envelope from the
-        regular OpenAPI endpoints: ``access_token`` and ``expires_in`` live at
-        the top level rather than inside ``data``.  Keep it separate so sheet
-        calls can retain their ordinary ``{code, msg, data}`` handling.
-        """
+    def _request_app_token(self, url: str, payload: Mapping[str, Any]) -> Dict[str, Any]:
+        """Both Feishu token endpoints return credentials at the JSON top level."""
 
         request = Request(
-            "https://accounts.feishu.cn/oauth/v3/token",
+            url,
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             method="POST",
             headers={"Content-Type": "application/json; charset=utf-8"},
@@ -278,18 +272,23 @@ class FeishuSheetsWriter:
             with urlopen(request, timeout=15) as response:
                 response_body = response.read().decode("utf-8")
         except HTTPError as error:
-            details = error.read().decode("utf-8", errors="replace")
-            raise FeishuAPIError("Feishu OAuth HTTP %s: %s" % (error.code, details)) from error
+            # Token endpoints may include submitted credentials in an error body.
+            error.close()
+            raise FeishuAPIError("Feishu token exchange HTTP %s" % error.code) from None
         except URLError as error:
-            raise FeishuAPIError("Could not reach Feishu OAuth: %s" % error.reason) from error
+            raise FeishuAPIError("Could not reach the Feishu token endpoint") from error
 
         try:
             decoded = json.loads(response_body)
-        except json.JSONDecodeError as error:
-            raise FeishuAPIError("Feishu OAuth returned invalid JSON") from error
-        if decoded.get("code", 0) != 0:
-            message = decoded.get("error_description", decoded.get("msg", ""))
-            raise FeishuAPIError("Feishu OAuth error %s: %s" % (decoded.get("code"), message))
+        except json.JSONDecodeError:
+            raise FeishuAPIError("Feishu token endpoint returned invalid JSON") from None
+        if not isinstance(decoded, dict):
+            raise FeishuAPIError("Feishu token endpoint returned an invalid response")
+        code = decoded.get("code", 0)
+        if code != 0 or decoded.get("error"):
+            if type(code) is int and code:
+                raise FeishuAPIError("Feishu token exchange failed with code %d" % code)
+            raise FeishuAPIError("Feishu token exchange failed")
         return decoded
 
     def _request(
@@ -582,7 +581,7 @@ class FeishuLprmReader(FeishuSheetsWriter):
     def scan(self) -> Dict[str, Tuple[LprmCell, ...]]:
         """Return a full snapshot of every explicitly configured LPRM tab."""
 
-        return {sheet_id: tuple(self._scan_sheet(sheet_id)) for sheet_id in self._sheet_ids()}
+        return {sheet_id: tuple(self._scan_sheet(sheet_id)) for sheet_id in self.sheet_ids()}
 
     def source_for_sheet(self, sheet_id: str) -> str:
         return "feishu_lprm:%s:%s" % (self.sheet.spreadsheet_token, sheet_id)
@@ -606,7 +605,9 @@ class FeishuLprmReader(FeishuSheetsWriter):
             % quote(self.sheet.spreadsheet_token, safe=""),
         )
 
-    def _sheet_ids(self) -> Tuple[str, ...]:
+    def sheet_ids(self) -> Tuple[str, ...]:
+        """The configured tabs included in each scan."""
+
         candidates = self.sheet.monthly_sheet_ids.values() or (self.sheet.sheet_id,)
         return tuple(dict.fromkeys(str(value) for value in candidates if str(value)))
 

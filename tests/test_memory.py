@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 from habit_agent.config import AgentSettings, example_configuration
 from habit_agent.domain import Activity, LprmCell
-from habit_agent.memory import export_monthly_evidence, known_months, validate_month
+from habit_agent.memory import export_monthly_evidence, known_months, render_collector_status, validate_month
 from habit_agent.store import ActivityStore
 
 
@@ -139,6 +139,23 @@ class DurableMemoryTests(TestCase):
             validate_month("2026-13")
         with self.assertRaisesRegex(ValueError, "YYYY-MM"):
             validate_month("2026-1")
+
+    def test_collector_coverage_requires_every_configured_tab(self):
+        scanned_first = datetime(2026, 12, 6, 20, 30, tzinfo=self.timezone)
+        scanned_second = datetime(2026, 12, 6, 20, 31, tzinfo=self.timezone)
+        tabs = ("private-sheet:november", "private-sheet:december")
+        self.store.reconcile_lprm_cells(
+            source=tabs[0], sheet_id="november", cells=(), destination="fixture", observed_at=scanned_first
+        )
+        self.assertIsNone(self.store.last_lprm_coverage_at(tabs))
+        self.store.reconcile_lprm_cells(
+            source=tabs[1], sheet_id="december", cells=(), destination="fixture", observed_at=scanned_second
+        )
+        coverage = self.store.last_lprm_coverage_at(tabs)
+        self.assertEqual(coverage, scanned_first)
+        status = render_collector_status(coverage, self.timezone, 900)
+        self.assertIn("2026-12-06T20:30:00+08:00", status)
+        self.assertNotIn("private-sheet", status)
 
     def test_known_months_includes_lprm_activity_and_requested_current_month(self):
         self.store.add(

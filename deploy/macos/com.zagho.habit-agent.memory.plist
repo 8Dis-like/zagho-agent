@@ -17,13 +17,19 @@
     <string>/Users/zagho/Dots</string>
     <key>HABIT_AGENT_CONFIG</key>
     <string>/Users/zagho/Dots/config/habit-agent.json</string>
+    <key>HABIT_AGENT_MEMORY_STATE_DIR</key>
+    <string>/Users/zagho/Dots/config/.data/memory-export</string>
+    <key>HABIT_AGENT_EVIDENCE_REMOTE</key>
+    <string>https://github.com/8Dis-like/zagho-agent.git</string>
     <key>PYTHONPYCACHEPREFIX</key>
     <string>/Users/zagho/Dots/config/.data/pycache</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>
-  <key>StartInterval</key>
-  <integer>21600</integer>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
   <key>ProcessType</key>
   <string>Background</string>
   <key>StandardOutPath</key>
