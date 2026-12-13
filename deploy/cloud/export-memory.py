@@ -53,6 +53,21 @@ def recent_coverage(coverage: str) -> bool:
     return scan.tzinfo is not None and timedelta(0) <= datetime.now(timezone.utc) - scan <= timedelta(minutes=45)
 
 
+def safe_path(path: Path, root: Path) -> bool:
+    """Accept a regular path contained by ``root`` without rejecting /var aliases.
+
+    macOS commonly exposes a real directory through both ``/var`` and
+    ``/private/var``.  Comparing a lexical path to ``resolve()`` mistakes that
+    harmless alias for a symlink.  Check the leaf separately, then compare both
+    resolved locations to retain the actual containment guarantee.
+    """
+
+    try:
+        return not path.is_symlink() and path.resolve().is_relative_to(root.resolve())
+    except (OSError, RuntimeError):
+        return False
+
+
 def publish(remote: str, output: Path, files: list[str], state_dir: Path, *, trial_coverage: str = "") -> None:
     branch = TRIAL_BRANCH if trial_coverage else "main"
     base = branch
@@ -71,13 +86,14 @@ def publish(remote: str, output: Path, files: list[str], state_dir: Path, *, tri
             ref.check_returncode()
     with tempfile.TemporaryDirectory(prefix="memory-publish-", dir=state_dir) as tmp:
         checkout = Path(tmp)
+        checkout_root = checkout.resolve()
         subprocess.run(
             ["git", "clone", "--quiet", "--depth=1", "--no-tags", "--branch", base, "--", remote, tmp],
             env=git_env, check=True,
         )
         if trial_coverage and base == branch:
             previous = checkout / "memory/COLLECTOR.md"
-            if previous.resolve() != previous:
+            if not safe_path(previous, checkout_root):
                 raise ValueError("Refusing a symlink in the evidence checkout.")
             if previous.exists():
                 match = re.search(r"last scanned at or after [*]{2}([^*]+)[*]{2}", previous.read_text())
@@ -87,11 +103,12 @@ def publish(remote: str, output: Path, files: list[str], state_dir: Path, *, tri
         for file in files:
             source = Path(file)
             rel = source.relative_to(output).as_posix()
-            if source.resolve() != source or not re.fullmatch(r"COLLECTOR[.]md|evidence/[0-9]{4}-(?:0[1-9]|1[0-2])[.]md", rel):
+            if (not safe_path(source, output)
+                    or not re.fullmatch(r"COLLECTOR[.]md|evidence/[0-9]{4}-(?:0[1-9]|1[0-2])[.]md", rel)):
                 raise ValueError("Refusing an unexpected evidence file.")
             path = Path("memory") / rel
             target = checkout / path
-            if target.resolve() != target:
+            if not safe_path(target, checkout_root):
                 raise ValueError("Refusing a symlink in the evidence checkout")
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)

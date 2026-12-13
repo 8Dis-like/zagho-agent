@@ -22,5 +22,8 @@ set -a
 set +a
 
 # ``-u`` keeps health and retry messages visible in the LaunchAgent log while
-# the long-lived worker is running.
-exec /usr/bin/python3 -u -m habit_agent --config "$config_path" monitor --loop --send
+# the long-lived worker is running.  Notifications are intentionally not
+# flushed here: this Mac's private configuration has notifications disabled,
+# and passing ``--send`` would repeatedly retry its durable queue without a
+# configured bot webhook.  Collection and reconciliation remain unaffected.
+exec /usr/bin/python3 -u -m habit_agent --config "$config_path" monitor --loop

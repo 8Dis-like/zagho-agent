@@ -162,14 +162,18 @@ observations.
 
 ## Export durable Cloud memory
 
-The optional second LaunchAgent exports aggregate-only evidence to the private
-GitHub repository every six hours. It does **not** copy the SQLite ledger,
-material titles, URLs, or Feishu credentials. A Cloud reflection can then read
-the compact Markdown after its own seven-day workspace state expires.
+The optional second LaunchAgent is the Mac's **only** aggregate publisher. It
+uses `deploy/cloud/export-memory.py` every day at 00:00, 06:00, 12:00, and
+18:00 `Asia/Shanghai`, even if the Mac's system timezone changes. It holds a
+private lock, catches up after a wake or restart, and publishes from a fresh
+temporary clone instead of staging the working checkout.
 
-Before installing it, make sure the repository is clean and already pushed to
-`origin/main`; the job deliberately refuses to operate otherwise so it cannot
-stage or push development work. Install it with:
+It does **not** copy the SQLite ledger, material titles, URLs, or Feishu
+credentials. The private runtime state lives in
+`config/.data/memory-export/`; the only paths allowed into the private GitHub
+repository are `memory/evidence/YYYY-MM.md` and `memory/COLLECTOR.md`. A Cloud
+reflection can then read the compact Markdown after its own seven-day workspace
+state expires. Install it with:
 
 ```bash
 cp deploy/macos/com.zagho.habit-agent.memory.plist \
@@ -177,11 +181,21 @@ cp deploy/macos/com.zagho.habit-agent.memory.plist \
 launchctl bootout "gui/$(id -u)"/com.zagho.habit-agent.memory 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" \
   "$HOME/Library/LaunchAgents/com.zagho.habit-agent.memory.plist"
-launchctl kickstart -k "gui/$(id -u)"/com.zagho.habit-agent.memory
 ```
 
-It writes `memory/evidence/YYYY-MM.md`, commits only that path when it changes,
-and pushes the commit. Inspect the job with:
+For a one-time export before the next slot, run the same locked publisher while
+the LaunchAgent is stopped:
+
+```bash
+launchctl bootout "gui/$(id -u)"/com.zagho.habit-agent.memory 2>/dev/null || true
+HABIT_AGENT_EVIDENCE_REMOTE=https://github.com/8Dis-like/zagho-agent.git \
+  /bin/sh deploy/macos/export-memory.sh --once
+launchctl bootstrap "gui/$(id -u)" \
+  "$HOME/Library/LaunchAgents/com.zagho.habit-agent.memory.plist"
+```
+
+After each successful run, `memory/COLLECTOR.md` records the oldest successful
+scan timestamp across every configured LPRM tab. Inspect the one worker with:
 
 ```bash
 launchctl print "gui/$(id -u)"/com.zagho.habit-agent.memory
