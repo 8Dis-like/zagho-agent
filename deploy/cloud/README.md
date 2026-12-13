@@ -5,6 +5,83 @@ persistent disk. A Codex Cloud task can test both against an isolated ledger.
 Use the published Codex environment for the Sunday 23:00 Asia/Shanghai HLens
 reflection and on-demand check-ins.
 
+## Codex Cloud scheduled trial
+
+Run a single read-only scan on each scheduled wake. This works even if the
+previous Cloud computer went to sleep. Keep the Mac monitor and publisher
+running on `main` during this trial. Only the private
+[`codex/cloud-lprm-evidence` branch](https://github.com/8Dis-like/zagho-agent/blob/codex/cloud-lprm-evidence/memory/COLLECTOR.md)
+receives trial exports.
+
+### Bind the existing workbook
+
+1. In **Settings → Codex Cloud → Environments**, select or create the
+   `zagho-agent` environment and attach this private repository. Use the
+   reviewed code branch as the checkout. The trial evidence branch holds
+   reports and can have older code.
+2. Save `FEISHU_APP_ID` and `ZAGHO_LPRM_ROUTING` as private runtime variables.
+   Save `FEISHU_APP_SECRET` as a network secret for `open.feishu.cn`. Use an
+   internal app with read access to the workbook. Keep credentials out of
+   prompts and Git. A change made only to a running chat needs to be promoted
+   or saved and published for new computers.
+3. To build the routing value from the Mac's private configuration, run this
+   in **Mac Terminal**. It copies only the routing JSON to the clipboard.
+   Paste it into the `ZAGHO_LPRM_ROUTING` setting, then clear the clipboard
+   with `pbcopy < /dev/null`. Never upload the config file or the Mac ledger.
+
+   ```bash
+   /usr/bin/python3 - <<'PY' | pbcopy
+   import json
+   from pathlib import Path
+   config = Path.home() / "Dots/config/habit-agent.json"
+   sheet = json.loads(config.read_text())["sheet"]
+   tabs = sheet.get("daily_grid", {}).get("monthly_sheet_ids") or sheet.get("monthly_sheet_ids")
+   if not tabs or not sheet.get("spreadsheet_token"):
+       raise SystemExit("Missing workbook routing. Check your local config.")
+   print(json.dumps(dict(spreadsheet_token=sheet["spreadsheet_token"], monthly_sheet_ids=tabs)))
+   PY
+   ```
+
+4. Verify GitHub CLI access to this private repository, an HTTPS `origin`
+   matching `https://github.com/8Dis-like/zagho-agent.git`, Git commit identity
+   and push permission. Allow the Feishu API and GitHub HTTPS endpoints.
+
+### Verify before scheduling
+
+Run the first command from the reviewed checkout in a fresh Cloud task.
+Verify that every expected month is routed, including the current month.
+The pilot uses the standard daily grid (dates in A and materials in C:T,
+rows 1–31). The second command performs another scan and opts in to trial
+publication for that pass.
+
+```bash
+python3 deploy/cloud/scheduled_trial.py --state-dir /workspace/hlens-scheduled-state
+python3 deploy/cloud/scheduled_trial.py --state-dir /workspace/hlens-scheduled-state --publish
+```
+
+Use a dedicated, owner-only directory outside Git. Never reuse the background
+worker directory or include trial state in a published environment image.
+Only after a verified scan and GitHub readback, schedule the second command
+every 15 minutes in the environment with those runtime bindings. Use one
+schedule for both operations. Do not start another loop or weekly dispatcher.
+
+- Every run reads all routed tabs without sending alerts or editing Feishu.
+  Each new computer starts an independent baseline. A reused directory
+  retains private reconciliation history. Add a new monthly route before
+  rollover. A workbook replacement or tab reassignment needs separate state.
+- At 00:00, 06:00, 12:00 and 18:00 Shanghai time, the first successful scan
+  in the slot publishes the coverage marker and monthly aggregates. A late
+  wake covers only the current slot. A missed push is retried after a fresh
+  scan on the next wake. The trial checks the remote marker before publishing
+  and reads it back after a push, including when another computer wins a race.
+- Compare the trial's observed counts against `main` across repeated slots.
+  A new baseline cannot reconstruct earlier edits, local timed activities or
+  scans that never ran. Repeated fresh baselines indicate a discontinuous
+  ledger. Keep the Mac as production writer until continuous private storage
+  and a single production publisher are verified. To roll back this trial,
+  pause its schedule. The Mac publisher, weekly reflection and check-ins
+  continue independently.
+
 ## Cloud trial
 
 Use the current branch of this repository. Configure a Feishu app that can

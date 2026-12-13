@@ -88,6 +88,11 @@ class CloudPublicationTests(TestCase):
                     first = git("-C", remote, "rev-parse", exporter.TRIAL_BRANCH)
                     exporter.publish(url, output, files, state, trial_coverage=scan)
                     self.assertEqual(first, git("-C", remote, "rev-parse", exporter.TRIAL_BRANCH))
+                    # A second workspace may have checked the slot before the
+                    # first push. Even a changed payload must skip this slot.
+                    monthly.write_text("Simulated competing scan\n")
+                    exporter.publish(url, output, files, state, trial_coverage=scan, trial_slot_start=scan)
+                    self.assertEqual(first, git("-C", remote, "rev-parse", exporter.TRIAL_BRANCH))
                     self.assertEqual(
                         set(git("-C", remote, "diff", "--name-only", main, first).splitlines()),
                         {"memory/evidence/2026-12.md", "memory/COLLECTOR.md"},
