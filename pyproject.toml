@@ -18,5 +18,8 @@ habit-agent = "habit_agent.cli:main"
 [tool.setuptools]
 packages = ["habit_agent"]
 
+[tool.setuptools.package-data]
+habit_agent = ["color_guide.html"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

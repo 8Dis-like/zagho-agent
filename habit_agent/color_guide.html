@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HLens · Color guide</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#f6f5f0; color:#222d2c; font:16px/1.5 system-ui,sans-serif }
+main { max-width:1060px; margin:auto; padding:36px 30px }
+header, .line, .swatches { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+header { justify-content:space-between; border-bottom:1px solid #d9dcd4; padding-bottom:20px }
+.brand { font-weight:700; font-size:19px; letter-spacing:-.4px }
+.mark { width:32px; height:24px; border-radius:5px; background:linear-gradient(90deg,#ee936d 33%,#e0bd69 33% 66%,#578076 66%) }
+h1 { font:normal clamp(34px,5vw,52px)/1.1 Georgia,serif; letter-spacing:-1.7px; margin:34px 0 24px }
+h2,summary { margin:0; font-weight:650; font-size:18px }
+section,details { background:#fff; border-radius:16px; padding:24px; border:1px solid #dfdfd6 }
+.grid { display:grid; grid-template-columns:1.2fr 1fr; gap:20px; align-items:start }
+.grid > * { min-width:0 }
+small,p,.secondary { color:#586662; font-size:14px }
+p { margin:8px 0 16px; overflow-wrap:anywhere }
+label { display:block; font-weight:550; font-size:14px; margin:0 0 16px }
+input,button { color:inherit; font:inherit; padding:11px 14px; border-radius:9px; border:1px solid #cdd2cf; background:white; min-width:0; max-width:100% }
+input { display:block; margin-top:6px; width:100%; font-size:16px; font-weight:400 }
+button,summary,input[type=color] { cursor:pointer }
+button { font-size:14px; font-weight:600 }
+button:hover:not(:disabled) { border-color:#215b50; box-shadow:0 1px 4px #215b5020 }
+.primary { background:#195548; color:white; border-color:#195548 }
+button:disabled { cursor:default; opacity:.42 }
+[hidden] { display:none!important }
+#answer { border-top:1px solid #e4e6e2; margin-top:22px; padding-top:18px }
+#answer h2 { font-size:16px }
+.choice { width:100%; text-align:left; padding:12px; margin:4px 0; display:flex; gap:12px; align-items:center; overflow-wrap:anywhere }
+.chip { display:block; flex:0 0 48px; height:48px; border-radius:7px; box-shadow:inset 0 0 0 1px #0002 }
+.choice small { font-weight:400; display:block; margin-top:4px }
+.swatches { gap:7px; margin:14px 0 22px; max-height:180px; overflow:auto; padding:3px }
+.swatches button { width:37px; height:37px; border:1px solid #0002; border-radius:8px }
+[aria-pressed=true] { outline:2px solid #182e28; outline-offset:1px }
+input[type=color] { width:68px; height:47px; margin:0; padding:3px }
+#hex { font-family:monospace; flex:1; margin:0 }
+#mix { margin-top:18px }
+#blend { appearance:none; padding:0; height:14px; accent-color:#225c43 }
+#blend::-webkit-slider-thumb { appearance:none; width:18px; height:18px; background:white; border:2px solid #23483e; border-radius:50% }
+#save { margin-top:16px }
+details { margin-top:20px }
+summary { font-size:16px }
+#importFields { display:grid; grid-template-columns:1fr 1fr; gap:12px }
+#notice { min-height:22px; font-weight:600; color:#225c43; margin:12px 0 0 }
+#notice.error { color:#a73726 }
+#notice:empty { display:none }
+@media (max-width:740px) {
+  main { padding:20px 15px }
+  section,details { padding:18px }
+  .grid,#importFields { grid-template-columns:1fr }
+  #importFields { gap:0 }
+  header { padding-bottom:14px }
+}
+</style>
+</head>
+<body>
+<main>
+  <header><div class="brand line"><span class="mark"></span>HLens</div><small id="counts">Local color guide</small></header>
+  <h1>Choose a topic color</h1>
+  <div class="grid">
+    <section>
+      <form id="ask">
+        <label>Material title<input id="title" required maxlength="500" placeholder="What did you read, watch or hear?"></label>
+        <label>What stood out to you? <small>Optional</small><input id="topics" maxlength="250" placeholder="A topic or a few keywords"></label>
+        <button class="primary">Suggest a color</button>
+      </form>
+      <div id="answer" aria-live="polite" hidden>
+        <h2 id="verdict"></h2><p id="reason"></p><div id="choices"></div>
+      </div>
+    </section>
+    <section>
+      <h2>Your palette</h2>
+      <p id="help"></p>
+      <div id="swatches" class="swatches"></div>
+      <div class="line">
+        <input id="picker" type="color" aria-label="Choose a custom color">
+        <input id="hex" aria-label="Hex color" placeholder="#RRGGBB" maxlength="7" spellcheck="false">
+      </div>
+      <label id="mix" hidden>Blend the two closest shades
+        <input type="range" id="blend" min="0" max="100" value="50">
+        <small id="proportions"></small>
+      </label>
+      <div class="line" id="save">
+        <button id="learn" class="primary" disabled>Save my choice</button>
+        <button id="forget" hidden>Forget choice</button>
+      </div>
+    </section>
+  </div>
+  <div id="notice" role="status"></div>
+  <details>
+    <summary>Learn from an LPRM workbook</summary>
+    <p>Import a complete month of C–T material fills. A refresh replaces that month’s imported examples and keeps your saved choices.</p>
+    <div id="importFields">
+      <label>Month<input id="month" type="month" required></label>
+      <label>Tab name <small>For day-only or duplicate months</small><input id="tab"></label>
+    </div>
+    <label>Feishu export<input type="file" id="file" accept=".xlsx"></label>
+    <div class="line">
+      <button id="upload">Import XLSX</button>
+      <button id="feishu" hidden>Fetch from Feishu</button>
+    </div>
+  </details>
+  <p>Choices stay in your local ledger. Apply the color in Feishu yourself.</p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const context = () => ({title: $('title').value, topics: $('topics').value});
+const monthFields = () => ({month: $('month').value, tab: $('tab').value});
+const labels = {unknown:'No match yet', tentative:'Possible match', suggested:'Suggested shade',
+                ambiguous:'A close call', confirmed:'Your saved choice'};
+let revision = 0;
+let busy = false;
+const today = new Date();
+$('month').value = today.getFullYear() + '-' + String(today.getMonth()+1).padStart(2, '0');
+
+function notify(text, error=false) {
+  $('notice').classList.toggle('error', error);
+  $('notice').textContent = text;
+}
+function canSave() {
+  $('learn').disabled = !$('title').value.trim() || !/^#[a-f0-9]{6}$/i.test($('hex').value);
+}
+function choose(color) {
+  $('hex').value = color.toUpperCase();
+  $('picker').value = /^#[A-F0-9]{6}$/i.test(color) ? color : '#000000';
+  document.querySelectorAll('[data-color]').forEach(button => {
+    button.setAttribute('aria-pressed', String(button.dataset.color === color.toUpperCase()));
+  });
+  canSave();
+}
+function reset() {
+  revision++;
+  $('answer').hidden = $('forget').hidden = $('mix').hidden = true;
+  choose('');
+  notify('');
+}
+function offerBlend(choices) {
+  $('mix').hidden = choices.length < 2;
+  if (choices.length < 2) return;
+  const [a, b] = choices.map(choice => choice.color);
+  $('blend').style.background = 'linear-gradient(to right, ' + a + ', ' + b + ')';
+  $('proportions').textContent = a + ' to ' + b + ' · Move to preview';
+  $('blend').value = 50;
+  $('blend').oninput = () => {
+    const amount = Number($('blend').value);
+    const channels = [1, 3, 5].map(index => {
+      const first = parseInt(a.slice(index, index + 2), 16);
+      const second = parseInt(b.slice(index, index + 2), 16);
+      return Math.round(first + (second - first) * amount / 100).toString(16).padStart(2,'0');
+    });
+    choose('#' + channels.join(''));
+    $('proportions').textContent = (100 - amount) + '% ' + a + ' · ' + amount + '% ' + b;
+  };
+}
+function swatch(color) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.dataset.color = color;
+  button.title = color;
+  button.onclick = () => choose(color);
+  return button;
+}
+function renderStatus(data) {
+  $('counts').textContent = data.confirmed + ' saved choices · ' + data.imported + ' imported fills';
+  $('feishu').hidden = !data.feishu;
+  $('help').textContent = data.palette.length
+    ? 'Pick a shade or adjust it with the color picker.'
+    : 'Choose your first shade below or import a workbook.';
+  $('swatches').replaceChildren();
+  for (const item of data.palette) {
+    const button = swatch(item.color);
+    button.style.backgroundColor = item.color;
+    button.setAttribute('aria-label', item.color + ', ' + item.count + ' examples');
+    $('swatches').append(button);
+  }
+}
+async function post(path, data={}) {
+  const file = data instanceof File;
+  const response = await fetch('/' + path, {
+    method:'POST',
+    headers:{'X-Guide-Token':'__GUIDE_TOKEN__', 'Content-Type':file?'application/octet-stream':'application/json'},
+    body:file?data:JSON.stringify(data)
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error);
+  return result;
+}
+async function act(task) {
+  if (busy) return;
+  busy = true;
+  notify('');
+  try { await task(); }
+  catch (error) { notify(error.message, true); }
+  finally { busy = false; }
+}
+async function suggest() {
+  const start = revision;
+  const answer = await post('suggest', context());
+  if (start !== revision) return;
+  $('answer').hidden = false;
+  $('verdict').textContent = labels[answer.status];
+  $('reason').textContent = answer.reason;
+  $('forget').hidden = answer.status !== 'confirmed';
+  $('choices').replaceChildren();
+  for (const choice of answer.choices) {
+    const button = swatch(choice.color);
+    button.className = 'choice';
+    const chip = document.createElement('span');
+    chip.className = 'chip';
+    chip.style.backgroundColor = choice.color;
+    const info = document.createElement('span');
+    info.textContent = choice.color + ' · Lightness ' + choice.lightness + '/100';
+    const detail = document.createElement('small');
+    detail.textContent = choice.examples.join(' · ');
+    info.append(detail);
+    button.append(chip, info);
+    $('choices').append(button);
+  }
+  choose(answer.color || '');
+  offerBlend(answer.choices);
+}
+$('title').oninput = $('topics').oninput = reset;
+$('picker').oninput = () => choose($('picker').value);
+$('hex').oninput = () => choose($('hex').value);
+$('ask').onsubmit = event => { event.preventDefault(); act(suggest); };
+for (const action of ['learn','forget']) {
+  $(action).onclick = () => act(async () => {
+    const start = revision;
+    renderStatus(await post(action, {...context(), color:$('hex').value}));
+    if (start === revision) {
+      await suggest();
+      notify(action === 'learn' ? 'Choice saved locally.' : 'Choice removed.');
+    }
+  });
+}
+for (const action of ['upload','feishu']) {
+  $(action).onclick = () => act(async () => {
+    if (!$('month').reportValidity()) return;
+    const file = $('file').files[0];
+    if (action === 'upload' && !file) throw new Error('Choose an XLSX workbook first.');
+    notify('Reading workbook…');
+    const data = action === 'upload'
+      ? await post('import?' + new URLSearchParams(monthFields()), file)
+      : await post('feishu', monthFields());
+    renderStatus(data);
+    reset();
+    notify('Imported ' + data.received + ' material fills.');
+  });
+}
+act(async () => renderStatus(await post('status')));
+</script>
+</body>
+</html>

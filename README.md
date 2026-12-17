@@ -31,7 +31,9 @@ The agent does not overwrite column `A`, column `B`, count formulas, or conditio
 
 ### About the colours
 
-The coloured cells belong to the **daily count in column B**, not to a material category. In the November view we observed green counts of 5, 7, and 8; amber counts of 10 and 12; and red counts of 15 and 16. That strongly suggests green / amber / red count bands, but the exact conditional-format thresholds have not been treated as a contract. The agent preserves those rules instead of trying to recreate or recolour them.
+Column B uses conditional formatting for the daily count. The material fills
+in C–T express your personal judgment of each topic. The [color guide](#personal-color-guide)
+learns from these choices and leaves the final decision to you.
 
 ## What works in the first release
 
@@ -206,10 +208,64 @@ report, while retaining the SQLite ledger and aggregate-memory export. See the
 [macOS monitor guide](deploy/macos/README.md#weekly-monitor-log-housekeeping)
 for the guarded command.
 
+## Personal color guide
+
+From the checkout with your usual local configuration, run:
+
+```bash
+python3 -m habit_agent colors guide
+```
+
+On a new checkout run `python3 -m habit_agent init` once first. The guide
+opens on this computer at a temporary loopback address. Use Ctrl-C to close
+it. Each private ledger holds one personal palette.
+
+1. Enter a title and optionally a few words about what stood out to you.
+   Choose a shade and **Save my choice**, or start with a month of examples.
+2. **Learn from an LPRM workbook** reads a complete monthly tab from a
+   Feishu XLSX export. With an enabled daily grid and export permission you
+   can also fetch the configured workbook directly. Select the month and
+   supply the tab name for day-only dates or duplicate months.
+3. **Suggest a color** shows related examples and perceptual lightness.
+   Choose a swatch, blend the top two in sRGB, or adjust the picker.
+   Save to confirm or correct that title and topic. **Forget choice**
+   removes your override. Apply any desired fill in Feishu yourself.
+
+The guide compares English words and adjacent Chinese characters, giving
+extra weight to your topic hints. It favors your confirmed choices, counts
+duplicate titles with the same fill once, and separates competing shades.
+It reports a weak match, a close call, or no match when evidence is thin.
+Lightness uses the OKLab L channel. The guide assigns no fixed meaning to
+brightness or hue. Only saving a choice or importing a workbook teaches it.
+
+The same operations work from scripts. Examples below use fictional material.
+
+```bash
+python3 -m habit_agent colors import --month 2026-11 --file ~/Downloads/journal.xlsx
+python3 -m habit_agent colors import --month 2026-12 --feishu
+python3 -m habit_agent colors suggest 'Coastal forests' --topics 'ecology'
+python3 -m habit_agent colors learn 'Coastal forests' '#265F59' --topics 'ecology'
+python3 -m habit_agent colors status
+```
+
+Each import replaces that month's imported examples in one transaction.
+Use a complete, current workbook. The importer reads explicit solid RGB
+fills on populated material cells within C–T. It skips conditional formatting,
+theme and indexed colors, tinted styles and blank cells. An import with zero
+usable fills keeps the previous snapshot. Reimport after recoloring.
+The ordinary values-only monitor cannot observe changes in formatting.
+The optional Feishu fetch requests an XLSX export and reads it in memory
+with the configured app credentials. It needs permission to export this
+workbook. Local XLSX import works offline.
+
+Titles, hints, swatches and corrections stay in the private SQLite ledger.
+The guide displays examples locally and excludes them from monthly reports,
+notifications and the shared HTTP inbox. Keep workbook files outside Git.
+
 ## Optional linked-resource enrichment
 
-LPRM's existing green / amber / red cells are **daily-count bands**, not
-material labels.  The optional enrichment worker therefore never changes a
+Column B's existing green / amber / red cells are **daily-count bands**.
+The optional enrichment worker never changes a
 cell, formula, colour, hyperlink, or Feishu formatting.  It keeps a separate,
 local-only palette for a cautious inferred **linked resource type** such as
 `article`, `paper`, `video`, `audio`, `book`, `repository`, `reference`, or

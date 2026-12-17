@@ -92,6 +92,22 @@ class ActivityStore:
                     last_seen_at TEXT NOT NULL,
                     revision INTEGER NOT NULL DEFAULT 1
                 );
+                CREATE TABLE IF NOT EXISTS color_samples (
+                    month TEXT NOT NULL,
+                    local_date TEXT NOT NULL,
+                    cell TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    color TEXT NOT NULL,
+                    PRIMARY KEY (month, cell)
+                );
+                CREATE TABLE IF NOT EXISTS color_choices (
+                    title_key TEXT NOT NULL,
+                    topic_key TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    topics TEXT NOT NULL,
+                    color TEXT NOT NULL,
+                    PRIMARY KEY (title_key, topic_key)
+                );
                 CREATE TABLE IF NOT EXISTS lprm_scan_state (
                     source TEXT PRIMARY KEY,
                     initialized_at TEXT NOT NULL,
@@ -677,6 +693,49 @@ class ActivityStore:
                 )
 
         return result
+
+    def replace_color_month(self, month: str, rows: Sequence[tuple[str, str, str, str]]) -> None:
+        """Replace one complete style snapshot atomically, including recolors and removals."""
+        if len({row[1] for row in rows}) != len(rows):
+            raise ValueError("Duplicate cell in color snapshot")
+        with self._lock, self._connection:
+            self._connection.execute("DELETE FROM color_samples WHERE month = ?", (month,))
+            self._connection.executemany(
+                "INSERT INTO color_samples(month, local_date, cell, title, color) VALUES (?, ?, ?, ?, ?)",
+                ((month, *row) for row in rows),
+            )
+
+    def save_color_choice(self, title: str, topics: str, color: str) -> None:
+        with self._lock, self._connection:
+            self._connection.execute(
+                """
+                INSERT INTO color_choices(title_key, topic_key, title, topics, color)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(title_key, topic_key) DO UPDATE SET
+                    title = excluded.title, topics = excluded.topics, color = excluded.color
+                """,
+                (title.casefold(), topics.casefold(), title, topics, color),
+            )
+
+    def forget_color_choice(self, title: str, topics: str) -> None:
+        with self._lock, self._connection:
+            self._connection.execute(
+                "DELETE FROM color_choices WHERE title_key = ? AND topic_key = ?",
+                (title.casefold(), topics.casefold()),
+            )
+
+    def color_examples(self) -> List[tuple[str, str, str, bool]]:
+        """One consistent read of the private palette, including provenance."""
+        with self._lock:
+            rows = self._connection.execute(
+                """
+                SELECT title, topics, color, 1 FROM color_choices
+                UNION ALL
+                SELECT title, '', color, 0 FROM color_samples
+                ORDER BY 1, 2, 3
+                """
+            ).fetchall()
+        return [(row[0], row[1], row[2], bool(row[3])) for row in rows]
 
     def pending_lprm_link_enrichments(
         self,

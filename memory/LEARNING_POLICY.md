@@ -9,6 +9,10 @@
   operational freshness. Keep individual activity and edit timestamps private.
 - Treat LPRM observations as material-count evidence only. Do not invent time,
   category, device, or consumption from them.
+- The local color guide learns from explicit material fills and confirmed
+  topic choices. Keep its examples and suggestions in the private ledger.
+  A Cloud reflection can use the preference in `feedback.md`, but monthly
+  counts cannot reveal a topic's shade or the meaning of brightness.
 - Linked-resource enrichment is a separate, local-only cache. Its inferred
   resource types and palette colours never enter Git, Cloud hand-off memory,
   notifications, or an LPRM cell; they are not evidence of time spent.

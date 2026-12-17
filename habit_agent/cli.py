@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
+from . import color_guide
 from .adapters import project_activity
 from .config import AgentSettings, example_configuration
 from .domain import Activity
@@ -51,6 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--config", help="Path to habit-agent JSON configuration")
     subcommands = parser.add_subparsers(dest="command", required=True)
+    color_guide.add_parser(subcommands)
 
     init = subcommands.add_parser("init", help="Create a safe starter configuration")
     init.add_argument("--force", action="store_true", help="Replace an existing config")
@@ -203,6 +205,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.command == "maintenance":
             return _maintenance(settings, args)
         agent = HabitAgent(settings)
+        if args.command == "colors":
+            try:
+                return color_guide.run(agent, args)
+            finally:
+                agent.store.close()
         if args.command == "log":
             return _log(agent, args)
         if args.command == "digest":
