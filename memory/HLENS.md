@@ -1,13 +1,18 @@
 # HLens — current habit snapshot
 
-Cloud review on 2026-12-13 · Asia/Shanghai
+Cloud review on 2026-12-20 · Asia/Shanghai
 
 ## Coverage
 
-The November and December exports on `main` contain 409 active LPRM material
-observations. November accounts for 298 and December 1–13 for 111. The
-collector reports a successful scan of every configured tab as of 18:00 on
-December 13. The final day is partial. Later edits may be missing.
+The latest published scan on `main` covered every configured tab as of
+December 13 at 13:20:41. This marker is stale. December 13 is partial,
+and the exports provide no coverage for December 14–20. Activity and
+edits after the scan remain unknown.
+
+The current exports contain 407 LPRM material observations across
+November (298) and December 1–13 (109). The previous review recorded
+409 at a later scan time on December 13 (18:00). The older evidence
+cannot establish a decline.
 
 ## Stable pattern
 
@@ -18,15 +23,19 @@ were made or whether the materials were consumed.
 
 ## Emerging patterns and limits
 
-Daily counts vary. There is no clear new trend in the partial December data.
-Neither export contains an explicitly timed activity. Time spent, time of
-day, device, category and intent remain unknown.
+The gap in coverage leaves no basis for a new weekly trend. Neither
+export contains explicitly timed activities. Time spent, time of day,
+device, category and intent remain unknown.
 
 ## Active feedback
 
-No active corrections, preferences or outcome feedback.
+Topic colors in columns C–T reflect personal judgments. When the user
+is unsure, compare similar past choices, including mixtures and differences
+in lightness. Use corrections to guide future suggestions. Leave each hue's
+meaning open until the user confirms it. Monthly counts cannot establish
+color preferences.
 
 ## Next review
 
-Review next Sunday, or sooner if explicit feedback arrives or five new
-timed activities are recorded.
+At the next weekly review, check for fresh coverage of December 14–20
+before assessing whether the pattern continued.
