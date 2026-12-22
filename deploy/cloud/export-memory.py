@@ -22,6 +22,23 @@ TRIAL_REPOSITORY_ID = 1476161851
 TRIAL_BRANCH = "codex/cloud-lprm-evidence"
 
 
+class CoverageError(ValueError):
+    """A scan conflict that can be reported without exposing private data."""
+
+
+def read_coverage(marker: Path) -> datetime:
+    matches = re.findall(r"last scanned at or after [*]{2}([^*]+)[*]{2}", marker.read_text())
+    if len(matches) != 1:
+        raise CoverageError("Expected one scan timestamp in COLLECTOR.md.")
+    try:
+        stamp = datetime.fromisoformat(matches[0])
+    except ValueError as exc:
+        raise CoverageError("Invalid scan timestamp in COLLECTOR.md.") from exc
+    if stamp.tzinfo is None:
+        raise CoverageError("The scan timestamp in COLLECTOR.md needs a timezone.")
+    return stamp
+
+
 def trial_enabled(state_dir: Path) -> bool:
     try:
         marker = (state_dir / "publish-trial-evidence").lstat()
@@ -95,17 +112,19 @@ def publish(remote: str, output: Path, files: list[str], state_dir: Path, *,
             ["git", "clone", "--quiet", "--depth=1", "--no-tags", "--branch", base, "--", remote, tmp],
             env=git_env, check=True,
         )
-        if trial_coverage and base == branch:
-            previous = checkout / "memory/COLLECTOR.md"
-            if not safe_path(previous, checkout_root):
-                raise ValueError("Refusing a symlink in the evidence checkout.")
-            if previous.exists():
-                match = re.search(r"last scanned at or after [*]{2}([^*]+)[*]{2}", previous.read_text())
-                if trial_slot_start and match and datetime.fromisoformat(match[1]) >= datetime.fromisoformat(trial_slot_start):
-                    print("Another trial pass already published this slot.")
-                    return
-                if match and datetime.fromisoformat(match[1]) > datetime.fromisoformat(trial_coverage):
-                    raise ValueError("The branch already contains newer scan coverage.")
+        # A fast-forward push can still roll back evidence if a worker woke
+        # with an old ledger. Compare the two snapshots in this fresh clone.
+        marker = checkout / "memory/COLLECTOR.md"
+        evidence = checkout / "memory/evidence"
+        if not safe_path(marker, checkout_root) or not safe_path(evidence, checkout_root):
+            raise ValueError("Refusing a symlink in the evidence checkout.")
+        previous = read_coverage(marker) if marker.exists() else None
+        if previous is None and any(evidence.glob("????-??.md")):
+            raise CoverageError("Existing monthly evidence has no scan timestamp.")
+        if (trial_slot_start and base == branch and previous is not None
+                and previous >= datetime.fromisoformat(trial_slot_start)):
+            print("Another trial pass already published this slot.")
+            return
         paths = []
         for file in files:
             source = Path(file)
@@ -120,8 +139,16 @@ def publish(remote: str, output: Path, files: list[str], state_dir: Path, *,
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
             paths.append(str(path))
-        if trial_coverage and ("memory/COLLECTOR.md" not in paths or len(set(paths)) < 2):
-            raise ValueError("The trial needs both monthly evidence and collector coverage.")
+        if "memory/COLLECTOR.md" not in paths or len(set(paths)) < 2:
+            raise CoverageError("Publication needs both monthly evidence and collector coverage.")
+        incoming = read_coverage(marker)
+        if trial_coverage:
+            # The rendered marker has whole seconds, the receipt can have microseconds.
+            receipt = datetime.fromisoformat(trial_coverage)
+            if incoming.replace(microsecond=0) != receipt.replace(microsecond=0):
+                raise CoverageError("The exported scan timestamp differs from the trial receipt.")
+        if previous is not None and incoming < previous:
+            raise CoverageError("The branch already contains newer scan coverage.")
         subprocess.run(["git", "add", "--", *paths], cwd=checkout, check=True)
         diff = subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=checkout)
         if diff.returncode == 0 and base == branch:
@@ -130,6 +157,8 @@ def publish(remote: str, output: Path, files: list[str], state_dir: Path, *,
         if diff.returncode:
             if diff.returncode != 1:
                 diff.check_returncode()
+            if not trial_coverage and incoming == previous:
+                raise CoverageError("Conflicting evidence for the same scan on main.")
             subprocess.run(["git", "commit", "-m", "chore(memory): export aggregate evidence"], cwd=checkout, check=True)
         if trial_coverage:
             push_url = subprocess.check_output(["git", "remote", "get-url", "--push", "origin"], cwd=checkout, text=True)
@@ -182,6 +211,9 @@ def main() -> int:
                     trial_coverage=coverage, trial_slot_start=args.trial_slot_start)
         else:
             publish(remote, output, receipt["files"], state_dir)
+    except CoverageError as error:
+        print(f"Publication stopped. {error} Local evidence saved for retry.", file=sys.stderr)
+        return 1
     except (OSError, ValueError, subprocess.SubprocessError):
         print("Git publication failed. The local evidence export is available for retry.", file=sys.stderr)
         return 1

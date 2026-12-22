@@ -175,8 +175,11 @@ Use the existing private repository's HTTPS or SSH remote and a scoped
 credential available to the exporter service account. Configure that account's
 Git author identity. The exporter prepares a fresh checkout for each publish,
 stages the generated Markdown paths, and uses a fast-forward push to
-`main`. Inspect `memory/COLLECTOR.md` in the private repository to see how
-fresh the evidence is, including during periods with few edits.
+`main`. The publisher compares the scan in `memory/COLLECTOR.md` with the one
+on the branch. An identical export succeeds without a commit. An older scan,
+different evidence for the same scan on `main`, or an unreadable timestamp
+stops publication and leaves the local export available for retry. Check the
+collector and wait for a newer full scan before retrying a stale export.
 
 To resume private Feishu change alerts from the cloud worker, configure the bot
 on that host and set `HABIT_AGENT_MONITOR_FLAGS=--send` once it is the only

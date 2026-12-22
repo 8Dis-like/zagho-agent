@@ -166,7 +166,9 @@ The optional second LaunchAgent is the Mac's **only** aggregate publisher. It
 uses `deploy/cloud/export-memory.py` every day at 00:00, 06:00, 12:00, and
 18:00 `Asia/Shanghai`, even if the Mac's system timezone changes. It holds a
 private lock, catches up after a wake or restart, and publishes from a fresh
-temporary clone instead of staging the working checkout.
+temporary clone instead of staging the working checkout. After waking, a Mac
+with older coverage than `main` keeps its export locally and retries every
+five minutes. A newer full scan is required to replace published evidence.
 
 It does **not** copy the SQLite ledger, material titles, URLs, or Feishu
 credentials. The private runtime state lives in

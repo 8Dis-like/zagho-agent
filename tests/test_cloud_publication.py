@@ -1,4 +1,4 @@
-"""Exercise the opt-in trial publisher without reaching GitHub."""
+"""Exercise production and trial publication without reaching GitHub."""
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 import importlib.util
@@ -56,6 +56,59 @@ class CloudPublicationTests(TestCase):
                           (now - timedelta(minutes=46)).isoformat(), now.replace(tzinfo=None).isoformat()):
             self.assertFalse(exporter.recent_coverage(timestamp))
 
+    def test_main_cannot_replace_evidence_with_a_stale_or_conflicting_scan(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
+                "GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
+                "GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
+        }):
+            state = Path(tmp)
+            seed, remote = state / "seed", state / "bare.git"
+            git("init", "-q", "-b", "main", seed)
+            git("-C", seed, "commit", "--allow-empty", "-qm", "seed")
+            git("clone", "--bare", seed, remote)
+            output = state / "memory"
+            monthly = output / "evidence/2026-12.md"
+            monthly.parent.mkdir(parents=True)
+            status = output / "COLLECTOR.md"
+            files = [str(monthly), str(status)]
+
+            def publish(scan, count, paths=None):
+                status.write_text(f"Every configured tab was last scanned at or after **{scan}**.")
+                monthly.write_text(f"Aggregate {count}\n")
+                exporter.publish(remote.as_uri(), output, files if paths is None else paths, state)
+
+            current = "2026-12-17T18:02:15+08:00"
+            publish(current, 158)
+            first = git("-C", remote, "rev-parse", "main")
+            publish(current, 158)
+            for scan in ("2026-12-13T13:20:41+08:00", "2026-12-17T10:02:15+00:00",
+                         "2026-12-18T13:00:00", "invalid"):
+                with self.subTest(scan=scan), self.assertRaises(exporter.CoverageError):
+                    publish(scan, 109)
+            for paths in (files[:1], files[1:]):
+                with self.assertRaises(exporter.CoverageError):
+                    publish(current, 109, paths)
+            self.assertEqual(git("-C", remote, "rev-parse", "main"), first)
+            self.assertEqual(git("-C", remote, "show", "main:memory/evidence/2026-12.md"), "Aggregate 158")
+
+            # A later scan can legitimately reconcile a removed cell.
+            publish("2026-12-17T10:02:16+00:00", 157)
+            self.assertEqual(git("-C", remote, "rev-parse", "main^"), first)
+            self.assertEqual(git("-C", remote, "show", "main:memory/evidence/2026-12.md"), "Aggregate 157")
+
+            # A damaged baseline must not be mistaken for a new repository.
+            git("-C", seed, "pull", "--ff-only", remote, "main")
+            marker = seed / "memory/COLLECTOR.md"
+            marker.write_text("Waiting for a scan.")
+            for broken in ("malformed", "missing"):
+                if broken == "missing":
+                    marker.unlink()
+                git("-C", seed, "commit", "-qam", broken)
+                git("-C", seed, "push", remote, "main")
+                with self.assertRaises(exporter.CoverageError):
+                    publish("2026-12-18T10:00:00+08:00", 159)
+                self.assertEqual(git("-C", remote, "rev-parse", "main"), git("-C", seed, "rev-parse", "HEAD"))
+
     def test_real_git_bootstrap_and_concurrent_update(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
                 "GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
@@ -84,6 +137,9 @@ class CloudPublicationTests(TestCase):
                 with patch.object(exporter, "verify_private_origin"):
                     with self.assertRaises(ValueError):
                         exporter.publish(url, output, files + [str(raw)], state, trial_coverage=scan)
+                    with self.assertRaises(exporter.CoverageError):
+                        exporter.publish(url, output, files, state,
+                                         trial_coverage=(datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat())
                     exporter.publish(url, output, files, state, trial_coverage=scan)
                     first = git("-C", remote, "rev-parse", exporter.TRIAL_BRANCH)
                     exporter.publish(url, output, files, state, trial_coverage=scan)
