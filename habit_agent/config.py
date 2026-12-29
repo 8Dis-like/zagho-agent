@@ -31,7 +31,7 @@ class ResourceTypeDefinition:
 
 
 def default_resource_types() -> Dict[str, ResourceTypeDefinition]:
-    """Return an explainable local palette for linked LPRM material."""
+    """Return an explainable local palette for linked LRPM material."""
 
     return {
         "article": ResourceTypeDefinition("article", "Article", "#2563EB", ("article", "essay", "newsletter", "story")),
@@ -59,7 +59,7 @@ class SheetConfig:
     first_data_row: int
     columns: Mapping[str, str]
     # ``event_log`` preserves the original one-activity-per-row adapter.
-    # ``daily_grid`` matches the LPRM-style journal: one calendar day per row
+    # ``daily_grid`` matches the LRPM-style journal: one calendar day per row
     # and material entries across that row.
     layout: str = "event_log"
     monthly_sheet_ids: Mapping[str, str] = field(default_factory=dict)
@@ -100,7 +100,7 @@ class InboxConfig:
 
 @dataclass(frozen=True)
 class MonitorConfig:
-    """Settings for observing direct edits to the configured LPRM sheet."""
+    """Settings for observing direct edits to the configured LRPM sheet."""
 
     enabled: bool
     poll_interval_seconds: int

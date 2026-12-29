@@ -1,4 +1,4 @@
-"""Personal, example-based guidance for LPRM material fills."""
+"""Personal, example-based guidance for LRPM material fills."""
 
 from __future__ import annotations
 

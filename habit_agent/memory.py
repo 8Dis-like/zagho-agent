@@ -6,7 +6,7 @@ evidence files that are safe to commit to a *private* Git repository and easy
 for a short-lived Cloud task to pick up again.
 
 It never renders individual material text, URLs, event IDs, notes, metadata,
-or Feishu cell references.  In particular, LPRM grid cells remain material
+or Feishu cell references.  In particular, LRPM grid cells remain material
 observations, not estimated durations or activities.
 """
 
@@ -70,7 +70,7 @@ def known_months(store: ActivityStore, timezone: ZoneInfo, *, include: str = "")
     """Return every local month that has aggregate source evidence.
 
     Exporting all known months lets a scheduled job correct a prior month when
-    a late activity is logged or an older LPRM cell is reconciled.  The method
+    a late activity is logged or an older LRPM cell is reconciled.  The method
     returns month labels only; it does not expose activity or cell content.
     """
 
@@ -133,7 +133,7 @@ def render_collector_status(
         timestamp = coverage_at.astimezone(timezone).isoformat(timespec="seconds")
         coverage = f"Every configured tab was last scanned at or after **{timestamp}**."
     return (
-        "# LPRM collector\n\n"
+        "# LRPM collector\n\n"
         f"{coverage}\n\n"
         f"Times use {timezone.key}. The configured poll interval is {poll_interval_seconds} seconds. "
         "The six-hour export refreshes this page with the latest scan timestamp.\n"
@@ -183,9 +183,9 @@ def render_monthly_evidence(
         "| Explicit timed activities | %s |" % len(activities),
         "| Explicit timed minutes | %s |" % sum(activity.duration_minutes for activity in activities),
         "| Days with explicit timed activity | %s |" % len(timed_days),
-        "| Active LPRM material observations | %s |" % lprm_observations,
+        "| Active LRPM material observations | %s |" % lprm_observations,
         "",
-        "LPRM observations count non-empty journal cells. They are not time records and do not establish category, device, or duration.",
+        "LRPM observations count non-empty journal cells. They are not time records and do not establish category, device, or duration.",
         "",
         "## Explicit time by local day",
         "",
@@ -233,7 +233,7 @@ def render_monthly_evidence(
     else:
         lines.append("No explicit timed activity was recorded in this month.")
 
-    lines.extend(["", "## LPRM material observations by local day", ""])
+    lines.extend(["", "## LRPM material observations by local day", ""])
     if lprm_day_counts:
         lines.extend(
             [
@@ -243,12 +243,12 @@ def render_monthly_evidence(
             ]
         )
     else:
-        lines.append("No active LPRM material observations were recorded in this month.")
+        lines.append("No active LRPM material observations were recorded in this month.")
 
     lines.extend(
         [
             "",
-            "## LPRM reconciliation changes",
+            "## LRPM reconciliation changes",
             "",
             "| Added | Updated | Removed | Conflicts |",
             "| ---: | ---: | ---: | ---: |",

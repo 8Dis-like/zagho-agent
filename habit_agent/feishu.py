@@ -89,7 +89,7 @@ def _month_start_for_sheet(sheet: SheetConfig, sheet_id: str) -> Optional[date]:
 def _parse_daily_grid_date(value: Any, *, fallback_month: Optional[date] = None) -> Optional[date]:
     """Interpret a Feishu calendar cell without guessing from material text.
 
-    The Sheets value API often exposes a formatted LPRM date as its numeric
+    The Sheets value API often exposes a formatted LRPM date as its numeric
     spreadsheet serial (for example, ``46327`` is 2026-11-01).  Month-scoped
     tabs can also contain a plain day number such as ``1``.
     """
@@ -326,7 +326,7 @@ class FeishuSheetsWriter:
 class FeishuDailyGridWriter(FeishuSheetsWriter):
     """Write one material into a pre-existing day-per-row journal.
 
-    The LPRM-style layout deliberately remains under the user's control:
+    The LRPM-style layout deliberately remains under the user's control:
     the date lives in column A, a count formula and its conditional formatting
     live in B, and C:T are material slots.  This writer reads the existing day
     row and writes exactly one vacant material cell.  It never replaces the
@@ -382,7 +382,7 @@ class FeishuDailyGridWriter(FeishuSheetsWriter):
         return self._lprm_reference(sheet_id, target_column, target_row)
 
     def expected_lprm_content_hash(self, row: SheetRow, remote_reference: str) -> str:
-        """Return the exact fingerprint a later LPRM scan should observe.
+        """Return the exact fingerprint a later LRPM scan should observe.
 
         The ledger uses this to distinguish a legitimate later agent write into
         a reused blank slot from a manual edit of an older agent-owned cell.
@@ -399,7 +399,7 @@ class FeishuDailyGridWriter(FeishuSheetsWriter):
         )
 
     def _lprm_reference(self, sheet_id: str, column: str, row_number: int) -> str:
-        """Namespace an LPRM cell receipt by workbook as well as tab/cell."""
+        """Namespace an LRPM cell receipt by workbook as well as tab/cell."""
 
         return "%s:%s!%s%s" % (self.sheet.spreadsheet_token, sheet_id, column, row_number)
 
@@ -554,7 +554,7 @@ class FeishuDailyGridWriter(FeishuSheetsWriter):
 
 
 class FeishuLprmReader(FeishuSheetsWriter):
-    """Read non-empty LPRM material cells without modifying the workbook.
+    """Read non-empty LRPM material cells without modifying the workbook.
 
     A Sheets edit event is only a wake-up signal; this reader reconciles the
     configured daily-grid range to find the actual cell-level changes.
@@ -579,7 +579,7 @@ class FeishuLprmReader(FeishuSheetsWriter):
         return self.sheet.spreadsheet_token
 
     def scan(self) -> Dict[str, Tuple[LprmCell, ...]]:
-        """Return a full snapshot of every explicitly configured LPRM tab."""
+        """Return a full snapshot of every explicitly configured LRPM tab."""
 
         return {sheet_id: tuple(self._scan_sheet(sheet_id)) for sheet_id in self.sheet_ids()}
 

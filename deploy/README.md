@@ -11,19 +11,19 @@ timers on separate hosts.
 
 The runtime has three responsibilities. The inbox only queues Feishu edit
 events; the continuous monitor is the single process that reads and
-reconciles LPRM. That avoids two workers comparing overlapping stale sheet
+reconciles LRPM. That avoids two workers comparing overlapping stale sheet
 snapshots. Sync and monitor operations also share a short SQLite-backed lease,
 so a new agent-written cell is recorded before a later scan can classify it.
 
 ```text
 Feishu edit event ─┐
-                   ├─> HTTPS inbox ─> durable SQLite ─> reconciled LPRM observations
+                   ├─> HTTPS inbox ─> durable SQLite ─> reconciled LRPM observations
 Phone Shortcut ────┘                         │
                                                └─> one monitor worker wakes after edit events,
                                                    polls every 15m as a fallback, and retries alerts
 ```
 
-An LPRM cell is only an observation. The monitor never invents a duration,
+An LRPM cell is only an observation. The monitor never invents a duration,
 category, device, or time-spent activity from a title or hyperlink.
 
 ## Host prerequisites
@@ -55,7 +55,7 @@ file, enable the monitor and event receiver:
 }
 ```
 
-Keep the existing LPRM sheet token and explicit monthly tab mappings in that
+Keep the existing LRPM sheet token and explicit monthly tab mappings in that
 same private configuration. Add the next month's tab before its first day.
 
 ## Start the protected inbox and monitor
@@ -89,10 +89,10 @@ endpoint is `POST /v1/feishu/events`.
    edit events and stores only their IDs. Do not enable event-payload encryption
    until encrypted callback support is added.
 2. Add the `drive.file.edit_v1` event. It is a wake-up signal—not a cell
-   diff—so the agent reads and reconciles the configured LPRM ranges after a
+   diff—so the agent reads and reconciles the configured LRPM ranges after a
    short debounce. See Feishu's [file-edited event reference](https://open.feishu.cn/document/server-docs/docs/drive-v1/event/list/file-edited).
 3. Make the app identity a document owner/administrator (not merely an editor)
-   for LPRM, then subscribe the workbook from the host:
+   for LRPM, then subscribe the workbook from the host:
 
    ```bash
    cd /srv/zagho-agent/deploy

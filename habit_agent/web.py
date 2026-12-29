@@ -137,7 +137,7 @@ def process_feishu_event(
     processor: Any,
     verification_token: str,
 ) -> tuple[HTTPStatus, Dict[str, Any]]:
-    """Validate the Feishu webhook envelope and queue only this LPRM's edits."""
+    """Validate the Feishu webhook envelope and queue only this LRPM's edits."""
 
     header = payload.get("header", {})
     if not isinstance(header, dict):
@@ -244,11 +244,11 @@ def run_inbox(agent: HabitAgent, host: str, port: int) -> None:
     event_token = ""
     if agent.settings.monitor.enabled and agent.settings.monitor.event_webhook_enabled:
         if agent.settings.sheet.layout != "daily_grid":
-            raise RuntimeError("Feishu LPRM events require sheet.layout=daily_grid.")
+            raise RuntimeError("Feishu LRPM events require sheet.layout=daily_grid.")
         event_token = os.environ.get(agent.settings.monitor.event_verification_token_env, "")
         if not event_token:
             raise RuntimeError(
-                "Set %s before enabling Feishu LPRM events."
+                "Set %s before enabling Feishu LRPM events."
                 % agent.settings.monitor.event_verification_token_env
             )
         processor = LprmEventQueue(agent, agent.settings.sheet.spreadsheet_token)

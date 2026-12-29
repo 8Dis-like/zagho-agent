@@ -155,7 +155,7 @@ class HabitAgent:
         *,
         event_ids: Sequence[str] = (),
     ) -> LprmMonitorResult:
-        """Reconcile direct LPRM edits as observations, never guessed activities."""
+        """Reconcile direct LRPM edits as observations, never guessed activities."""
 
         lock_name = self._remote_lock_name(reader.destination)
         holder = uuid4().hex
@@ -202,7 +202,7 @@ class HabitAgent:
 
         This is intentionally not part of ``reconcile_lprm``.  A separately
         scheduled worker with no Feishu/bot credentials invokes it after the
-        monitor has already stored private LPRM observations.
+        monitor has already stored private LRPM observations.
         """
 
         settings = self.settings.enrichment
@@ -328,7 +328,7 @@ class HabitAgent:
     def purge_lprm_link_enrichments(
         self, *, all_rows: bool = False, blocked_only: bool = False
     ) -> int:
-        """Remove only derived content labels, never activities or LPRM cells."""
+        """Remove only derived content labels, never activities or LRPM cells."""
 
         return self.store.purge_lprm_link_enrichments(
             now=datetime.now(self.timezone), all_rows=all_rows, blocked_only=blocked_only
@@ -355,13 +355,13 @@ class HabitAgent:
         timestamp = self._timezone_timestamp(result.observed_at)
         if result.baseline_cells and not result.has_changes:
             return (
-                "LPRM monitor baseline — %s\n"
+                "LRPM monitor baseline — %s\n"
                 "%s existing material cells recorded as observations; no time estimates were inferred."
                 % (timestamp, result.baseline_cells)
             )
         if not result.has_changes:
-            return "LPRM monitor — %s\nNo new direct sheet changes detected." % timestamp
-        lines = ["LPRM changed — %s" % timestamp]
+            return "LRPM monitor — %s\nNo new direct sheet changes detected." % timestamp
+        lines = ["LRPM changed — %s" % timestamp]
         if result.added:
             lines.append("New manual items: %s" % result.added)
         if result.updated:

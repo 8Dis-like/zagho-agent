@@ -17,7 +17,7 @@ ephemeral VM as memory.
 
 `evidence/` is deliberately aggregate-only. It never exports material titles,
 URLs, notes, event IDs, metadata, Feishu cell references, or credentials. An
-LPRM cell is an observation of a journal entry, not evidence of duration,
+LRPM cell is an observation of a journal entry, not evidence of duration,
 device, category, or time spent.
 
 The repository is private today, but the same restraint remains important:
@@ -56,7 +56,7 @@ exports cost no Cloud tokens.
 
 ## Reflection lifecycle
 
-1. The Mac collector records raw activity and LPRM observations in its local
+1. The Mac collector records raw activity and LRPM observations in its local
    SQLite ledger.
 2. The local exporter commits only the aggregate `evidence/` file.
 3. A Cloud task reads `HLENS.md`, `feedback.md`, the policy, and a small number
@@ -80,7 +80,7 @@ only the scan marker and monthly material totals. Older Git history remains visi
 check visibility before retrying. If someone edited evidence on main after
 the last Cloud-source commit, reconcile that change before promoting staging.
 
-For the annual LPRM rollover, build each monthly tab from the new calendar.
+For the annual LRPM rollover, build each monthly tab from the new calendar.
 Use one row per date, starting at row 1. Put the date in A and count occupied
 cells in C through T with COUNTA in B. Leave those 18 entry cells empty,
 including links, comments and personal color choices. Verify February and

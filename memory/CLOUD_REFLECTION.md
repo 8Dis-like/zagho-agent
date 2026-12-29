@@ -14,8 +14,8 @@ Read, in this order:
 5. memory/COLLECTOR.md if present, for the last successful coverage timestamp
 
 Do not read local SQLite files, config files, Git history, material titles,
-links, or secrets. Evidence files are aggregate-only; LPRM counts are not time
-data. Do not infer duration, device, category, or intent from an LPRM count.
+links, or secrets. Evidence files are aggregate-only; LRPM counts are not time
+data. Do not infer duration, device, category, or intent from an LRPM count.
 
 Update only memory/HLENS.md if the evidence or active feedback warrants it.
 Keep it below 1,200 tokens and include:

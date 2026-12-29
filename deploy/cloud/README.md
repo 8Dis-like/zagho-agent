@@ -85,7 +85,7 @@ schedule for both operations. Do not start another loop or weekly dispatcher.
 ## Cloud trial
 
 Use the current branch of this repository. Configure a Feishu app that can
-read the LPRM workbook. Supply `FEISHU_APP_ID` and `FEISHU_APP_SECRET` through
+read the LRPM workbook. Supply `FEISHU_APP_ID` and `FEISHU_APP_SECRET` through
 the runtime's credential settings. Supply the private workbook routing as
 `ZAGHO_LPRM_ROUTING`, a JSON object with `spreadsheet_token` and
 `monthly_sheet_ids`. Include each monthly tab you want to monitor, keyed by

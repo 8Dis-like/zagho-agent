@@ -55,7 +55,7 @@ class DurableMemoryTests(TestCase):
                     sheet_id="november",
                     cell="C15",
                     local_date="2026-11-15",
-                    display_text="SECRET LPRM TITLE",
+                    display_text="SECRET LRPM TITLE",
                     url="https://private.example/lprm",
                     content_hash="lprm-secret-hash",
                 ),
@@ -78,15 +78,15 @@ class DurableMemoryTests(TestCase):
         self.assertEqual(first.lprm_observations, 1)
         self.assertIn("| Explicit timed activities | 1 |", rendered)
         self.assertIn("| Explicit timed minutes | 35 |", rendered)
-        self.assertIn("| Active LPRM material observations | 1 |", rendered)
-        self.assertIn("LPRM observations count non-empty journal cells", rendered)
+        self.assertIn("| Active LRPM material observations | 1 |", rendered)
+        self.assertIn("LRPM observations count non-empty journal cells", rendered)
         for private_value in (
             secret_title,
             secret_url,
             secret_note,
             secret_id,
             "SECRET METADATA",
-            "SECRET LPRM TITLE",
+            "SECRET LRPM TITLE",
             "lprm-secret-hash",
             "C15",
         ):
@@ -177,7 +177,7 @@ class DurableMemoryTests(TestCase):
                     sheet_id="november",
                     cell="C15",
                     local_date="2026-11-15",
-                    display_text="Private LPRM title",
+                    display_text="Private LRPM title",
                     content_hash="private-hash",
                 ),
             ),

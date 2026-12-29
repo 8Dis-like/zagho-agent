@@ -75,17 +75,17 @@ def build_parser() -> argparse.ArgumentParser:
     sync = subcommands.add_parser("sync", help="Sync pending activities to Feishu Sheets")
     sync.add_argument("--dry-run", action="store_true", help="Print rows without contacting Feishu")
 
-    monitor = subcommands.add_parser("monitor", help="Reconcile direct LPRM Sheet edits as observations")
+    monitor = subcommands.add_parser("monitor", help="Reconcile direct LRPM Sheet edits as observations")
     monitor_actions = monitor.add_mutually_exclusive_group()
     monitor_actions.add_argument(
         "--subscribe-events",
         action="store_true",
-        help="Subscribe the configured LPRM workbook to Feishu edit events",
+        help="Subscribe the configured LRPM workbook to Feishu edit events",
     )
     monitor_actions.add_argument(
         "--subscription-status",
         action="store_true",
-        help="Verify that the configured LPRM event subscription is readable",
+        help="Verify that the configured LRPM event subscription is readable",
     )
     monitor.add_argument(
         "--send",
@@ -100,7 +100,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     enrich = subcommands.add_parser(
         "enrich",
-        help="Safely classify linked LPRM resource types in a separate local worker",
+        help="Safely classify linked LRPM resource types in a separate local worker",
     )
     enrich_actions = enrich.add_subparsers(dest="enrich_command", required=True)
     enrich_run = enrich_actions.add_parser(
@@ -126,7 +126,7 @@ def build_parser() -> argparse.ArgumentParser:
     enrich_summary.add_argument("--month", help="Optional local month in YYYY-MM")
     enrich_purge = enrich_actions.add_parser(
         "purge",
-        help="Remove expired derived classifications without touching LPRM observations",
+        help="Remove expired derived classifications without touching LRPM observations",
     )
     enrich_purge.add_argument("--all", action="store_true", help="Remove every derived classification")
     enrich_purge.add_argument(
@@ -171,7 +171,7 @@ def build_parser() -> argparse.ArgumentParser:
     memory_export.add_argument(
         "--collector-status",
         action="store_true",
-        help="Also export the last successful LPRM scan coverage to COLLECTOR.md",
+        help="Also export the last successful LRPM scan coverage to COLLECTOR.md",
     )
 
     maintenance = subcommands.add_parser(
@@ -512,11 +512,11 @@ def _maintenance(settings: AgentSettings, args: argparse.Namespace) -> int:
 
 def _monitor(agent: HabitAgent, args: argparse.Namespace) -> int:
     if not agent.settings.monitor.enabled:
-        raise RuntimeError("Enable monitor.enabled in the configuration before monitoring LPRM.")
+        raise RuntimeError("Enable monitor.enabled in the configuration before monitoring LRPM.")
     if not agent.settings.sheet.enabled:
-        raise RuntimeError("Enable sheet.enabled in the configuration before monitoring LPRM.")
+        raise RuntimeError("Enable sheet.enabled in the configuration before monitoring LRPM.")
     if agent.settings.sheet.layout != "daily_grid":
-        raise RuntimeError("LPRM monitoring currently requires sheet.layout=daily_grid.")
+        raise RuntimeError("LRPM monitoring currently requires sheet.layout=daily_grid.")
 
     reader = FeishuLprmReader(agent.settings.sheet)
     if args.subscribe_events:
@@ -525,16 +525,16 @@ def _monitor(agent: HabitAgent, args: argparse.Namespace) -> int:
                 "Enable monitor.event_webhook_enabled only after configuring the public Feishu event endpoint."
             )
         reader.subscribe_to_edit_events()
-        print("Subscribed the configured LPRM workbook to Feishu edit events.")
+        print("Subscribed the configured LRPM workbook to Feishu edit events.")
         return 0
     if args.subscription_status:
         subscription = reader.edit_event_subscription()
         if not bool(subscription.get("is_subscribe", False)):
             raise RuntimeError(
-                "The configured LPRM workbook is not subscribed to Feishu edit events. "
+                "The configured LRPM workbook is not subscribed to Feishu edit events. "
                 "Run monitor --subscribe-events after configuring the public event endpoint."
             )
-        print("The configured LPRM event subscription is readable.")
+        print("The configured LRPM event subscription is readable.")
         return 0
     return _run_monitor(agent, reader, args)
 
@@ -572,7 +572,7 @@ def _run_monitor(agent: HabitAgent, reader: FeishuLprmReader, args: argparse.Nam
                 if not args.loop:
                     raise
                 print(
-                    "LPRM monitor pass failed; retrying in %ss: %s" % (scan_retry_seconds, error),
+                    "LRPM monitor pass failed; retrying in %ss: %s" % (scan_retry_seconds, error),
                     file=sys.stderr,
                 )
                 next_scan_at = time.monotonic() + scan_retry_seconds
@@ -588,7 +588,7 @@ def _run_monitor(agent: HabitAgent, reader: FeishuLprmReader, args: argparse.Nam
                 notification_retry_seconds = 5
                 next_notification_attempt_at = 0.0
             elif not args.loop:
-                raise RuntimeError("LPRM alert delivery failed; the update remains queued for retry.")
+                raise RuntimeError("LRPM alert delivery failed; the update remains queued for retry.")
             else:
                 next_notification_attempt_at = time.monotonic() + notification_retry_seconds
                 notification_retry_seconds = min(notification_retry_seconds * 2, 300)
@@ -613,7 +613,7 @@ def _flush_lprm_notifications(agent: HabitAgent) -> bool:
     webhook_url = os.environ.get(agent.settings.notifications.feishu_webhook_url_env, "")
     if not webhook_url:
         print(
-            "LPRM changes are queued locally; no monitoring alert was sent because %s is unset."
+            "LRPM changes are queued locally; no monitoring alert was sent because %s is unset."
             % agent.settings.notifications.feishu_webhook_url_env,
             file=sys.stderr,
         )
@@ -629,7 +629,7 @@ def _flush_lprm_notifications(agent: HabitAgent) -> bool:
                 notification.notification_id, attempted_at, str(error)
             )
             print(
-                "LPRM alert is queued for retry; delivery failed: %s" % error,
+                "LRPM alert is queued for retry; delivery failed: %s" % error,
                 file=sys.stderr,
             )
             return False

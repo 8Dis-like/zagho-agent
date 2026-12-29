@@ -1,7 +1,7 @@
 # macOS always-on monitor
 
 This is the immediate deployment path for this Mac. It keeps one local
-LaunchAgent running and polls LPRM every 15 minutes by default. It needs
+LaunchAgent running and polls LRPM every 15 minutes by default. It needs
 outbound HTTPS only, so it is private and does not require a VPS, domain, or
 public callback.
 
@@ -40,7 +40,7 @@ upgrade; it requires a continuously reachable HTTPS hostname.
    /usr/bin/python3 -m habit_agent --config /Users/zagho/Dots/config/habit-agent.json monitor
    ```
 
-   It creates a silent baseline: current LPRM cells become observations, not
+   It creates a silent baseline: current LRPM cells become observations, not
    guessed time-spent activities.
 
 4. Install and start the user service:
@@ -99,7 +99,7 @@ while this Mac is unavailable, use the VPS bundle in `deploy/README.md`.
 
 ## Optional link enrichment
 
-The monitor never opens an LPRM hyperlink.  If you enable optional linked
+The monitor never opens an LRPM hyperlink.  If you enable optional linked
 resource classification, install its **separate** worker only after adding an
 explicit public-host allowlist to the private configuration:
 
@@ -157,7 +157,7 @@ your IP address and the time of the request.  Remove expired labels with
 `enrich purge`; remove all derived labels only with `enrich purge --all
 --confirm`.  After adding a host to the allowlist, use `enrich purge --blocked`
 to re-queue only the entries blocked under the prior policy.  None of these
-commands touches LPRM cells, activities, or the private ledger's raw journal
+commands touches LRPM cells, activities, or the private ledger's raw journal
 observations.
 
 ## Export durable Cloud memory
@@ -197,7 +197,7 @@ launchctl bootstrap "gui/$(id -u)" \
 ```
 
 After each successful run, `memory/COLLECTOR.md` records the oldest successful
-scan timestamp across every configured LPRM tab. Inspect the one worker with:
+scan timestamp across every configured LRPM tab. Inspect the one worker with:
 
 ```bash
 launchctl print "gui/$(id -u)"/com.zagho.habit-agent.memory

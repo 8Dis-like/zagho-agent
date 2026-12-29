@@ -45,7 +45,7 @@ class ActivitySource(Protocol):
 
 
 class LprmReader(Protocol):
-    """Read a full LPRM daily-grid snapshot without writing to Feishu."""
+    """Read a full LRPM daily-grid snapshot without writing to Feishu."""
 
     destination: str
     file_token: str

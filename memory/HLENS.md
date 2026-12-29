@@ -9,7 +9,7 @@ December 13 at 13:20:41. This marker is stale. December 13 is partial,
 and the exports provide no coverage for December 14–20. Activity and
 edits after the scan remain unknown.
 
-The current exports contain 407 LPRM material observations across
+The current exports contain 407 LRPM material observations across
 November (298) and December 1–13 (109). The previous review recorded
 409 at a later scan time on December 13 (18:00). The older evidence
 cannot establish a decline.

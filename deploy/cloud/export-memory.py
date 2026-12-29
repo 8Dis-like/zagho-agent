@@ -53,7 +53,7 @@ def trial_enabled(state_dir: Path) -> bool:
 
 
 def public_count(body: str) -> int:
-    values = re.findall(r"^\| Active LPRM material observations \| ([0-9]+) \|$", body, re.M)
+    values = re.findall(r"^\| Active (?:LRPM|LPRM) material observations \| ([0-9]+) \|$", body, re.M)
     if len(values) != 1:
         raise CoverageError("Missing or ambiguous material total.")
     return int(values[0])
@@ -63,14 +63,14 @@ def public_summary(source: Path, target: Path) -> str:
     # Rebuild from numeric fields only. Never forward generated free text.
     if source.name == "COLLECTOR.md":
         stamp = read_coverage(source).isoformat(timespec="seconds")
-        return f"# LPRM collector\n\nEvery configured tab was last scanned at or after **{stamp}**.\n"
+        return f"# LRPM collector\n\nEvery configured tab was last scanned at or after **{stamp}**.\n"
     count = public_count(source.read_text())
     if target.exists() and count < public_count(target.read_text()):
         raise CoverageError("Monthly observation count decreased.")
     month = datetime.strptime(source.stem, "%Y-%m").strftime("%Y-%m")
-    return (f"# LPRM monthly summary — {month}\n\n"
+    return (f"# LRPM monthly summary — {month}\n\n"
             "| Signal | Value |\n| --- | ---: |\n"
-            f"| Active LPRM material observations | {count} |\n\n"
+            f"| Active LRPM material observations | {count} |\n\n"
             "Only monthly material totals are published. See COLLECTOR.md for coverage.\n")
 
 

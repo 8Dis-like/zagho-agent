@@ -1,4 +1,4 @@
-"""Safe, local-first enrichment for explicitly approved LPRM links.
+"""Safe, local-first enrichment for explicitly approved LRPM links.
 
 The enrichment worker is deliberately separate from the Feishu monitor.  It
 has no Feishu, inbox, browser, or bot credentials, fetches only configured

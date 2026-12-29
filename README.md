@@ -1,4 +1,6 @@
-# LPRM Habit Agent
+# LRPM Habit Agent
+
+**LRPM** stands for **Listening Reading Picking Model**. Existing database tables, event keys, configuration variables and the staging branch keep their original identifiers for compatibility.
 
 A local-first personal agent for the things you read, watch, and listen to. It keeps a durable private record of time spent, then optionally mirrors each item into the Feishu journal you already use—without redesigning that journal around the software.
 
@@ -14,12 +16,12 @@ MacBook / iPad / iPhone / Shortcuts / chat
        local SQLite activity ledger
              │                 │
              ▼                 ▼
-    LPRM Feishu journal   daily mobile digest
+    LRPM Feishu journal   daily mobile digest
 ```
 
 ## The Feishu journal it respects
 
-This project follows the observed structure of the **LPRM 2026** Feishu Sheet rather than inventing a separate event log:
+This project follows the observed structure of the **LRPM 2026** Feishu Sheet rather than inventing a separate event log:
 
 | Range | Meaning | What the agent does |
 | --- | --- | --- |
@@ -44,7 +46,7 @@ learns from these choices and leaves the final decision to you.
 - A daily-grid Feishu writer that targets `C:T` and preserves the existing date/count formula layout.
 - An authenticated HTTP inbox for Shortcuts, a Mac automation, or a future Feishu chat adapter.
 - A Feishu custom-bot webhook path for elegant outbound daily updates.
-- An LPRM observer that baselines the daily grid, detects later direct edits,
+- An LRPM observer that baselines the daily grid, detects later direct edits,
   and keeps manual sheet observations separate from timed activities.
 - A deterministic, aggregate-only Markdown exporter that gives a Cloud agent
   durable evidence without committing the private SQLite ledger.
@@ -77,7 +79,7 @@ Run the checks with:
 make test
 ```
 
-## Configure the LPRM daily grid
+## Configure the LRPM daily grid
 
 The live configuration uses `sheet.layout: "daily_grid"`. Never commit a real Feishu document token, tab ID, access token, webhook URL, or inbox secret. Use clear placeholders in committed examples and store actual values in the ignored local config or deployment secrets.
 
@@ -113,7 +115,7 @@ Use `monthly_sheet_ids` whenever months live on different Feishu tabs. That make
 For a live sync:
 
 1. Create a Feishu **self-built app**. In its credentials page, copy the App ID and App Secret.
-2. In **Permissions & Scopes**, grant the app the spreadsheet/cloud-document edit permission required for the Sheets API, publish the app version, then share this specific LPRM spreadsheet with the app as an editor. The application identity is deliberately limited to the document you share.
+2. In **Permissions & Scopes**, grant the app the spreadsheet/cloud-document edit permission required for the Sheets API, publish the app version, then share this specific LRPM spreadsheet with the app as an editor. The application identity is deliberately limited to the document you share.
 3. Set `FEISHU_APP_ID` and `FEISHU_APP_SECRET` outside Git. The agent exchanges those for Feishu's current OAuth client-credentials tenant token at runtime; it does not write a token to disk. `FEISHU_ACCESS_TOKEN` remains available for a short-lived manual test.
 4. Set `sheet.enabled` to `true` only after checking `python3 -m habit_agent sync --dry-run`.
 5. Run `python3 -m habit_agent sync`.
@@ -158,15 +160,15 @@ python3 -m habit_agent digest --send
 
 Schedule that command with launchd, cron, or your deployment platform. A custom webhook bot can push a recap to its group, but it cannot receive a message from you. Two-way Feishu chat capture requires a Feishu application bot with a receive-message event subscription.
 
-## Monitor direct LPRM changes
+## Monitor direct LRPM changes
 
-The original LPRM grid contains titles and hyperlinks, but not reliably the
+The original LRPM grid contains titles and hyperlinks, but not reliably the
 duration, device, or category required for a time-spent activity. The monitor
 therefore treats direct sheet edits as **observations**, never silently turns
 them into guessed activities.
 
 Enable the private configuration block below only after the Feishu app can read
-the LPRM workbook:
+the LRPM workbook:
 
 ```json
 {
@@ -222,7 +224,7 @@ it. Each private ledger holds one personal palette.
 
 1. Enter a title and optionally a few words about what stood out to you.
    Choose a shade and **Save my choice**, or start with a month of examples.
-2. **Learn from an LPRM workbook** reads a complete monthly tab from a
+2. **Learn from an LRPM workbook** reads a complete monthly tab from a
    Feishu XLSX export. With an enabled daily grid and export permission you
    can also fetch the configured workbook directly. Select the month and
    supply the tab name for day-only dates or duplicate months.
@@ -274,7 +276,7 @@ spent any amount of time with it.
 
 The feature starts disabled.  With an empty `allowed_hosts` list it makes **no
 network requests**; it can only apply a small local host/title rule to the
-private LPRM cell.  To permit page metadata inspection, explicitly enable it
+private LRPM cell.  To permit page metadata inspection, explicitly enable it
 and name exact public HTTPS hostnames that you are comfortable contacting:
 
 ```json
@@ -344,12 +346,12 @@ python3 -m habit_agent --config config/habit-agent.json memory export
 ```
 
 Use `memory export --all` in a scheduler to refresh prior months too when a
-late entry or a historical LPRM edit changes their aggregate evidence.
+late entry or a historical LRPM edit changes their aggregate evidence.
 
 The result is `memory/evidence/YYYY-MM.md`. It includes totals by local day,
-week, category, device, and hour, plus LPRM material-count observations. It
+week, category, device, and hour, plus LRPM material-count observations. It
 never includes titles, URLs, notes, IDs, Feishu cell locations, or credentials;
-and it never turns an LPRM observation into a guessed duration.
+and it never turns an LRPM observation into a guessed duration.
 
 To create the initial private Cloud environment:
 
@@ -410,7 +412,7 @@ itself is not a runtime.
 ## Project map
 
 - [habit_agent/domain.py](habit_agent/domain.py) — stable activity and summary data model.
-- [habit_agent/store.py](habit_agent/store.py) — local SQLite ledger, delivery receipts, and LPRM observations.
+- [habit_agent/store.py](habit_agent/store.py) — local SQLite ledger, delivery receipts, and LRPM observations.
 - [habit_agent/memory.py](habit_agent/memory.py) — deterministic aggregate-only
   evidence for durable Cloud reflection.
 - [habit_agent/maintenance.py](habit_agent/maintenance.py) — narrow diagnostic

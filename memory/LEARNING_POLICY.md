@@ -7,7 +7,7 @@
   raw timestamps, Feishu identifiers, credentials, or access tokens here.
 - `COLLECTOR.md` can report the collector's scan coverage timestamp for
   operational freshness. Keep individual activity and edit timestamps private.
-- Treat LPRM observations as material-count evidence only. Do not invent time,
+- Treat LRPM observations as material-count evidence only. Do not invent time,
   category, device, or consumption from them.
 - The local color guide learns from explicit material fills and confirmed
   topic choices. Keep its examples and suggestions in the private ledger.
@@ -15,7 +15,7 @@
   counts cannot reveal a topic's shade or the meaning of brightness.
 - Linked-resource enrichment is a separate, local-only cache. Its inferred
   resource types and palette colours never enter Git, Cloud hand-off memory,
-  notifications, or an LPRM cell; they are not evidence of time spent.
+  notifications, or an LRPM cell; they are not evidence of time spent.
 - State uncertainty plainly. A pattern needs repeated evidence across at least
   two weeks before it is called stable; otherwise label it emerging.
 

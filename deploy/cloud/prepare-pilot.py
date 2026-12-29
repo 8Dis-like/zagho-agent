@@ -1,4 +1,4 @@
-"""Create a private Cloud pilot config from runtime-supplied LPRM routing."""
+"""Create a private Cloud pilot config from runtime-supplied LRPM routing."""
 
 import argparse
 import json

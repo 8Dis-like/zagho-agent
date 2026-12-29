@@ -178,7 +178,7 @@ class PublicSummaryTests(TestCase):
         with tempfile.TemporaryDirectory() as root:
             source = Path(root) / "2026-12.md"
             target = Path(root) / "old.md"
-            source.write_text("| Active LPRM material observations | 3 |\nsecret")
+            source.write_text("| Active LRPM material observations | 3 |\nsecret")
             self.assertNotIn("secret", exporter.public_summary(source, target))
             target.write_text("| Active LPRM material observations | 4 |")
             with self.assertRaises(exporter.CoverageError):
@@ -186,4 +186,4 @@ class PublicSummaryTests(TestCase):
 
     def test_ambiguous_total(self):
         with self.assertRaises(exporter.CoverageError):
-            exporter.public_count("| Active LPRM material observations | 3 |\n" * 2)
+            exporter.public_count("| Active LRPM material observations | 3 |\n" * 2)

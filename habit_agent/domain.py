@@ -66,7 +66,7 @@ class DailySummary:
 
 @dataclass(frozen=True)
 class LprmCell:
-    """One non-empty material cell observed in the LPRM daily grid.
+    """One non-empty material cell observed in the LRPM daily grid.
 
     An observation is intentionally not an ``Activity``: a sheet cell has no
     trustworthy duration, device, or category on its own.
@@ -82,7 +82,7 @@ class LprmCell:
 
 
 def lprm_content_hash(local_date: str, display_text: str, url: Optional[str]) -> str:
-    """Create the stable fingerprint shared by LPRM reads and agent writes."""
+    """Create the stable fingerprint shared by LRPM reads and agent writes."""
 
     return hashlib.sha256(
         json.dumps(
@@ -116,7 +116,7 @@ class LprmMonitorResult:
 
 @dataclass(frozen=True)
 class LprmNotification:
-    """One durable, privacy-preserving LPRM update awaiting delivery."""
+    """One durable, privacy-preserving LRPM update awaiting delivery."""
 
     notification_id: int
     result: LprmMonitorResult

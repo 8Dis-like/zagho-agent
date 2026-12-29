@@ -3,7 +3,7 @@
 #
 # It intentionally does NOT source habit-agent.env.  The monitor's Feishu and
 # bot credentials must never be present in the process that requests a URL
-# stored in an LPRM cell.
+# stored in an LRPM cell.
 set -eu
 
 workspace="${HABIT_AGENT_WORKSPACE:-/Users/zagho/Dots}"

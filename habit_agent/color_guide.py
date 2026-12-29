@@ -19,7 +19,7 @@ from .memory import current_month
 
 
 def add_parser(commands) -> None:
-    parser = commands.add_parser("colors", help="Learn your personal LPRM topic colors")
+    parser = commands.add_parser("colors", help="Learn your personal LRPM topic colors")
     actions = parser.add_subparsers(dest="action", required=True)
     guide = actions.add_parser("guide", help="Open a private, local color picker and guide")
     guide.add_argument("--no-browser", action="store_true", help="Only print the local URL")

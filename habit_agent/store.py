@@ -315,7 +315,7 @@ class ActivityStore:
         """Durably de-duplicate an at-least-once Feishu edit event."""
 
         if not event_id.strip():
-            raise ValueError("LPRM event ID cannot be empty")
+            raise ValueError("LRPM event ID cannot be empty")
         with self._lock, self._connection:
             cursor = self._connection.execute(
                 """
@@ -367,7 +367,7 @@ class ActivityStore:
         return updated
 
     def pending_lprm_notifications(self, limit: int = 100) -> List[LprmNotification]:
-        """Return unsent aggregate LPRM updates in delivery order."""
+        """Return unsent aggregate LRPM updates in delivery order."""
 
         with self._lock:
             rows = self._connection.execute(
@@ -483,9 +483,9 @@ class ActivityStore:
 
         unique_cells = {cell.source_key: cell for cell in cells}
         if len(unique_cells) != len(cells):
-            raise ValueError("LPRM snapshot contains duplicate cell keys")
+            raise ValueError("LRPM snapshot contains duplicate cell keys")
         if any(cell.sheet_id != sheet_id for cell in cells):
-            raise ValueError("LPRM snapshot contains a cell from another sheet")
+            raise ValueError("LRPM snapshot contains a cell from another sheet")
 
         observed_text = observed_at.isoformat()
         snapshot_hash = hashlib.sha256(
@@ -1013,10 +1013,10 @@ class ActivityStore:
         )
 
     def active_lprm_observation_counts(self, month: str) -> List[tuple[str, int]]:
-        """Return aggregate active LPRM-cell counts by local day.
+        """Return aggregate active LRPM-cell counts by local day.
 
         This intentionally exposes neither the material text nor its URL.  It
-        is used by the durable Markdown evidence exporter, where an LPRM cell
+        is used by the durable Markdown evidence exporter, where an LRPM cell
         remains an observation rather than a timed activity.
         """
 
@@ -1048,7 +1048,7 @@ class ActivityStore:
         return min(datetime.fromisoformat(scans[source]) for source in sources)
 
     def lprm_observation_months(self) -> List[str]:
-        """Return month labels for every retained LPRM observation, without text."""
+        """Return month labels for every retained LRPM observation, without text."""
 
         with self._lock:
             rows = self._connection.execute(

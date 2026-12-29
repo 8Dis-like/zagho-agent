@@ -273,7 +273,7 @@ class FeishuDailyGridWriterTests(TestCase):
         self.assertEqual(writer.writes, [])
 
     def test_feishu_numeric_date_serial_finds_the_daily_row(self):
-        # Feishu returns 2026-11-01 as this spreadsheet serial in LPRM.
+        # Feishu returns 2026-11-01 as this spreadsheet serial in LRPM.
         writer = InspectableDailyGridWriter(self.config, [["46327", "0", ""]])
 
         self.assertEqual(writer.append(self.row), "sheet-token:november-tab!C1")
