@@ -1,4 +1,4 @@
-"""Export aggregate evidence locally and optionally publish it to private GitHub."""
+"""Export aggregate evidence locally and optionally publish it to GitHub."""
 
 import argparse
 from datetime import datetime, timedelta, timezone
@@ -52,15 +52,37 @@ def trial_enabled(state_dir: Path) -> bool:
     return True
 
 
-def verify_private_origin() -> None:
+def public_count(body: str) -> int:
+    values = re.findall(r"^\| Active LPRM material observations \| ([0-9]+) \|$", body, re.M)
+    if len(values) != 1:
+        raise CoverageError("Missing or ambiguous material total.")
+    return int(values[0])
+
+
+def public_summary(source: Path, target: Path) -> str:
+    # Rebuild from numeric fields only. Never forward generated free text.
+    if source.name == "COLLECTOR.md":
+        stamp = read_coverage(source).isoformat(timespec="seconds")
+        return f"# LPRM collector\n\nEvery configured tab was last scanned at or after **{stamp}**.\n"
+    count = public_count(source.read_text())
+    if target.exists() and count < public_count(target.read_text()):
+        raise CoverageError("Monthly observation count decreased.")
+    month = datetime.strptime(source.stem, "%Y-%m").strftime("%Y-%m")
+    return (f"# LPRM monthly summary — {month}\n\n"
+            "| Signal | Value |\n| --- | ---: |\n"
+            f"| Active LPRM material observations | {count} |\n\n"
+            "Only monthly material totals are published. See COLLECTOR.md for coverage.\n")
+
+
+def verify_origin(*, public=False) -> None:
     origin = subprocess.check_output(["git", "remote", "get-url", "origin"], cwd=ROOT, text=True).strip()
     info = json.loads(subprocess.check_output(
         ["gh", "api", "--hostname", "github.com", "repos/" + TRIAL_REPO], text=True,
         cwd=ROOT, timeout=30,
     ))
-    if (origin != TRIAL_REMOTE or info.get("private") is not True or info.get("id") != TRIAL_REPOSITORY_ID
+    if (origin != TRIAL_REMOTE or info.get("private") is not (not public) or info.get("id") != TRIAL_REPOSITORY_ID
             or info.get("full_name") != TRIAL_REPO):
-        raise ValueError("The trial requires the designated private GitHub repository.")
+        raise ValueError("The trial requires the designated GitHub repository and expected visibility.")
 
 
 def recent_coverage(coverage: str) -> bool:
@@ -87,6 +109,9 @@ def safe_path(path: Path, root: Path) -> bool:
 
 def publish(remote: str, output: Path, files: list[str], state_dir: Path, *,
             trial_coverage: str = "", trial_slot_start: str = "") -> None:
+    public = os.environ.get("HLENS_PUBLIC_MONTHLY") == "1"
+    if public and not (trial_slot_start and trial_coverage):
+        raise ValueError("Public mode requires a scheduled trial.")
     branch = TRIAL_BRANCH if trial_coverage else "main"
     base = branch
     git_env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
@@ -96,7 +121,7 @@ def publish(remote: str, output: Path, files: list[str], state_dir: Path, *,
     if trial_coverage:
         if remote != TRIAL_REMOTE or not recent_coverage(trial_coverage):
             raise ValueError("Waiting for fresh full coverage from the Cloud trial.")
-        verify_private_origin()
+        verify_origin(public=public)
         ref = subprocess.run(
             ["git", "ls-remote", "--exit-code", "--heads", remote, "refs/heads/" + branch],
             env=git_env, stdout=subprocess.DEVNULL,
@@ -137,10 +162,15 @@ def publish(remote: str, output: Path, files: list[str], state_dir: Path, *,
             if not safe_path(target, checkout_root):
                 raise ValueError("Refusing a symlink in the evidence checkout")
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
+            if public:
+                target.write_text(public_summary(source, target))
+            else:
+                shutil.copyfile(source, target)
             paths.append(str(path))
         if "memory/COLLECTOR.md" not in paths or len(set(paths)) < 2:
             raise CoverageError("Publication needs both monthly evidence and collector coverage.")
+        if public and any(str(p.relative_to(checkout)) not in paths for p in evidence.glob("*.md")):
+            raise CoverageError("Incomplete public month set.")
         incoming = read_coverage(marker)
         if trial_coverage:
             # The rendered marker has whole seconds, the receipt can have microseconds.
@@ -164,7 +194,7 @@ def publish(remote: str, output: Path, files: list[str], state_dir: Path, *,
             push_url = subprocess.check_output(["git", "remote", "get-url", "--push", "origin"], cwd=checkout, text=True)
             if push_url.strip() != TRIAL_REMOTE or not recent_coverage(trial_coverage):
                 raise ValueError("The trial destination or scan freshness has changed.")
-            verify_private_origin()
+            verify_origin(public=public)
         subprocess.run(["git", "push", "origin", "HEAD:refs/heads/" + branch], cwd=checkout, env=git_env, check=True)
 
 

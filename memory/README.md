@@ -74,7 +74,9 @@ ledger, staging marker and main marker separately. Use the coverage on main
 as the cutoff for shared reflections. A missed export leaves a gap in the
 published record. It tells us nothing about activity during that gap.
 
-The trial exporter requires a private repository. If publication stops,
+The trial exporter defaults to a private repository. With HLENS_PUBLIC_MONTHLY=1,
+the scheduled trial targets the designated public repository and rebuilds
+only the scan marker and monthly material totals. Older Git history remains visible. If publication stops,
 check visibility before retrying. If someone edited evidence on main after
 the last Cloud-source commit, reconcile that change before promoting staging.
 

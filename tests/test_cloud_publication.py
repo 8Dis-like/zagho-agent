@@ -45,9 +45,9 @@ class CloudPublicationTests(TestCase):
             with patch.object(subprocess, "check_output", side_effect=git_and_api):
                 if override:
                     with self.assertRaises(ValueError):
-                        exporter.verify_private_origin()
+                        exporter.verify_origin()
                 else:
-                    exporter.verify_private_origin()
+                    exporter.verify_origin()
 
     def test_scan_freshness(self):
         now = datetime.now(timezone.utc)
@@ -134,7 +134,7 @@ class CloudPublicationTests(TestCase):
             raw = output / "private.db"
             raw.write_text("fixture-private")
             with patch.object(exporter, "TRIAL_REMOTE", url), redirect_stdout(StringIO()):
-                with patch.object(exporter, "verify_private_origin"):
+                with patch.object(exporter, "verify_origin"):
                     with self.assertRaises(ValueError):
                         exporter.publish(url, output, files + [str(raw)], state, trial_coverage=scan)
                     with self.assertRaises(exporter.CoverageError):
@@ -156,7 +156,7 @@ class CloudPublicationTests(TestCase):
                 # Advance the branch after the export checkout. Ordinary Git
                 # fast-forward checks must preserve that writer's commit.
                 checks = []
-                def competing_write():
+                def competing_write(**kwargs):
                     checks.append(True)
                     if len(checks) == 2:
                         peer = state / "peer"
@@ -166,8 +166,24 @@ class CloudPublicationTests(TestCase):
                         git("-C", peer, "commit", "-qm", "concurrent")
                         git("-C", peer, "push", "origin", exporter.TRIAL_BRANCH)
                 monthly.write_text("Fixture aggregate 52\n")
-                with patch.object(exporter, "verify_private_origin", side_effect=competing_write):
+                with patch.object(exporter, "verify_origin", side_effect=competing_write):
                     with self.assertRaises(subprocess.CalledProcessError):
                         exporter.publish(url, output, files, state, trial_coverage=scan)
                 self.assertEqual(git("-C", remote, "show", exporter.TRIAL_BRANCH + ":peer.txt"), "concurrent")
                 self.assertEqual(git("-C", remote, "rev-parse", "main"), main)
+
+
+class PublicSummaryTests(TestCase):
+    def test_only_total_and_month_survive(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "2026-12.md"
+            target = Path(root) / "old.md"
+            source.write_text("| Active LPRM material observations | 3 |\nsecret")
+            self.assertNotIn("secret", exporter.public_summary(source, target))
+            target.write_text("| Active LPRM material observations | 4 |")
+            with self.assertRaises(exporter.CoverageError):
+                exporter.public_summary(source, target)
+
+    def test_ambiguous_total(self):
+        with self.assertRaises(exporter.CoverageError):
+            exporter.public_count("| Active LPRM material observations | 3 |\n" * 2)
