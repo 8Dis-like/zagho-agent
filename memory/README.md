@@ -66,3 +66,21 @@ exports cost no Cloud tokens.
    not silently alter the agent's behavioural rules.
 
 Read [CLOUD_REFLECTION.md](CLOUD_REFLECTION.md) before creating the Cloud task.
+
+## Lessons from the December 2026 Cloud trial
+
+A full scan can succeed while the published snapshot stays stale. Check the
+ledger, staging marker and main marker separately. Use the coverage on main
+as the cutoff for shared reflections. A missed export leaves a gap in the
+published record. It tells us nothing about activity during that gap.
+
+The trial exporter requires a private repository. If publication stops,
+check visibility before retrying. If someone edited evidence on main after
+the last Cloud-source commit, reconcile that change before promoting staging.
+
+For the annual LPRM rollover, build each monthly tab from the new calendar.
+Use one row per date, starting at row 1. Put the date in A and count occupied
+cells in C through T with COUNTA in B. Leave those 18 entry cells empty,
+including links, comments and personal color choices. Verify February and
+the last row of each month. Reading the previous workbook does not establish
+permission to create a spreadsheet in the destination folder.
